@@ -1,0 +1,100 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish Release Artifacts
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run Clippy & Tests
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo test --all-targets
+
+      - name: Zero-Network-Crate Audit
+        shell: pwsh
+        run: |
+          $forbidden = @(
+            'reqwest', 'ureq', 'hyper', 'tokio', 'curl',
+            'tungstenite', 'socket2', 'rustls', 'native-tls',
+            'isahc', 'surf', 'awc'
+          )
+          $lock = Get-Content -Raw Cargo.lock
+          foreach ($crate in $forbidden) {
+            if ($lock -match "(?m)^name = `"$crate`"") {
+              Write-Error "Forbidden network crate found in Cargo.lock: $crate"
+              exit 1
+            }
+          }
+
+      - name: Build release DLL
+        run: cargo build --release
+
+      - name: Verify PE exports & Stage artifacts
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $dumpbin = Get-ChildItem -Path "$vsPath\VC\Tools\MSVC" -Filter "dumpbin.exe" -Recurse |
+            Where-Object { $_.FullName -match 'Hostx64\\x64' } |
+            Select-Object -First 1 -ExpandProperty FullName
+          $exports = & $dumpbin /EXPORTS target\release\howa.dll | Out-String
+          $required = @(
+            'DllMain',
+            'GetFileVersionInfoA', 'GetFileVersionInfoByHandle',
+            'GetFileVersionInfoExA', 'GetFileVersionInfoExW',
+            'GetFileVersionInfoSizeA', 'GetFileVersionInfoSizeExA',
+            'GetFileVersionInfoSizeExW', 'GetFileVersionInfoSizeW',
+            'GetFileVersionInfoW',
+            'VerFindFileA', 'VerFindFileW',
+            'VerInstallFileA', 'VerInstallFileW',
+            'VerLanguageNameA', 'VerLanguageNameW',
+            'VerQueryValueA', 'VerQueryValueW'
+          )
+          foreach ($sym in $required) {
+            if ($exports -notmatch "\b$sym\b") {
+              Write-Error "Missing required PE export: $sym"
+              exit 1
+            }
+          }
+
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target\release\howa.dll dist\howa.dll -Force
+          Copy-Item target\release\howa.dll dist\version.dll -Force
+
+          $hashes = @()
+          foreach ($name in @('version.dll', 'howa.dll')) {
+            $h = (Get-FileHash -Algorithm SHA256 "dist\$name").Hash.ToLowerInvariant()
+            $hashes += "$h  $name"
+          }
+          $hashes | Set-Content -Path dist\SHA256SUMS.txt -Encoding ascii
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/version.dll
+            dist/howa.dll
+            dist/SHA256SUMS.txt
