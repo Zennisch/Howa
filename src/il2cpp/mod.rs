@@ -5,8 +5,12 @@ pub mod symbols_list;
 #[cfg(windows)]
 pub fn initialize_and_verify(game_dir: &std::path::Path) {
     use crate::logging;
+    use std::time::Duration;
     use windows::core::w;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+
+    const MAX_ATTEMPTS: usize = 20;
+    const RETRY_DELAY: Duration = Duration::from_millis(100);
 
     let handle = match unsafe { GetModuleHandleW(w!("GameAssembly.dll")) } {
         Ok(h) if !h.is_invalid() => h.0 as usize,
@@ -26,7 +30,11 @@ pub fn initialize_and_verify(game_dir: &std::path::Path) {
 
     logging::info(
         "il2cpp",
-        format!("Resolved IL2CPP symbols via tier {}", resolved.tier().as_str()),
+        format!(
+            "Resolved {} IL2CPP symbols via tier {}",
+            symbols_list::SYMBOL_LIST.len(),
+            resolved.tier().as_str()
+        ),
     );
 
     let api = match api::Il2CppApi::from_module(handle, &resolved) {
@@ -37,36 +45,56 @@ pub fn initialize_and_verify(game_dir: &std::path::Path) {
         }
     };
 
-    let _attachment = match api.attach_current_thread() {
-        Ok(att) => att,
-        Err(e) => {
-            logging::error("il2cpp", format!("Failed to attach thread to IL2CPP: {e}"));
-            return;
-        }
-    };
+    let mut last_error: Option<String> = None;
+    let mut last_total: usize = 0;
 
-    match api.enumerate_assemblies() {
-        Ok(assemblies) => {
-            let total = assemblies.len();
-            if let Some((name, classes)) = assemblies
-                .iter()
-                .find(|(n, _)| n.eq_ignore_ascii_case("umamusume.dll") || n.eq_ignore_ascii_case("umamusume"))
-            {
-                logging::info(
-                    "il2cpp",
-                    format!(
-                        "Verified {total} loaded assemblies; target '{name}' has {classes} classes"
-                    ),
-                );
-            } else {
-                logging::warn(
-                    "il2cpp",
-                    format!("Enumerated {total} assemblies, but umamusume.dll was not found"),
-                );
+    for attempt in 1..=MAX_ATTEMPTS {
+        let attachment = match api.attach_current_thread() {
+            Ok(att) => att,
+            Err(e) => {
+                last_error = Some(format!("attach_current_thread: {e}"));
+                std::thread::sleep(RETRY_DELAY);
+                continue;
+            }
+        };
+
+        match api.enumerate_assemblies() {
+            Ok(assemblies) => {
+                last_total = assemblies.len();
+                if let Some((name, classes)) = assemblies.iter().find(|(n, _)| {
+                    n.eq_ignore_ascii_case("umamusume.dll") || n.eq_ignore_ascii_case("umamusume")
+                }) {
+                    logging::info(
+                        "il2cpp",
+                        format!(
+                            "Verified {last_total} loaded assemblies on attempt {attempt}; target '{name}' has {classes} classes"
+                        ),
+                    );
+                    drop(attachment);
+                    return;
+                }
+                last_error = None;
+            }
+            Err(e) => {
+                last_error = Some(format!("enumerate_assemblies: {e}"));
             }
         }
-        Err(e) => {
-            logging::error("il2cpp", format!("Assembly enumeration failed: {e}"));
-        }
+
+        drop(attachment);
+        std::thread::sleep(RETRY_DELAY);
+    }
+
+    if let Some(err) = last_error {
+        logging::error(
+            "il2cpp",
+            format!("IL2CPP verification timed out after {MAX_ATTEMPTS} attempts ({err})"),
+        );
+    } else {
+        logging::warn(
+            "il2cpp",
+            format!(
+                "Enumerated {last_total} assemblies after {MAX_ATTEMPTS} attempts, but umamusume.dll was not found"
+            ),
+        );
     }
 }

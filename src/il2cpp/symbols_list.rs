@@ -1,4 +1,4 @@
-/// Canonical 242 IL2CPP C-API symbol order in Unity 2022.3.x (`UnityPlayer.dll`).
+/// Canonical 234 IL2CPP C-API symbol order in Unity 2022.3.x (`UnityPlayer.dll`).
 pub const SYMBOL_LIST: &[&str] = &[
     "il2cpp_init",
     "il2cpp_init_utf16",

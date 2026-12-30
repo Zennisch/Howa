@@ -17,7 +17,13 @@ mod windows_lifecycle {
     use windows::Win32::Foundation::{HMODULE, MAX_PATH};
     use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 
-    static GAME_DIR: OnceLock<PathBuf> = OnceLock::new();
+    struct BootstrapContext {
+        game_dir: PathBuf,
+        host_exe: String,
+        is_version_proxy: bool,
+    }
+
+    static BOOTSTRAP_CTX: OnceLock<BootstrapContext> = OnceLock::new();
 
     fn module_path(hmodule: Option<HMODULE>) -> Option<PathBuf> {
         let mut buf = [0u16; MAX_PATH as usize];
@@ -29,11 +35,49 @@ mod windows_lifecycle {
     }
 
     fn on_il2cpp_ready() {
-        let Some(game_dir) = GAME_DIR.get() else {
+        let Some(ctx) = BOOTSTRAP_CTX.get() else {
             return;
         };
 
-        let mods = host_guard::detect_coexisting_mods(game_dir);
+        let cfg_outcome = config::load_from_path(&config::default_config_path(&ctx.game_dir));
+        logging::init_global(
+            logging::default_log_path(&ctx.game_dir),
+            cfg_outcome.config.diagnostics,
+        );
+        logging::info(
+            "bootstrap",
+            format!(
+                "Howa v{} ready (host={}, proxy_mode={})",
+                env!("CARGO_PKG_VERSION"),
+                ctx.host_exe,
+                ctx.is_version_proxy
+            ),
+        );
+
+        if let ConfigLoadStatus::InvalidFallback(reason) = &cfg_outcome.status {
+            logging::warn(
+                "config",
+                format!("Invalid config.json ({reason}); using safe defaults"),
+            );
+        }
+
+        if !cfg_outcome.config.enabled {
+            logging::info(
+                "bootstrap",
+                "Howa is disabled in config.json; skipping IL2CPP init",
+            );
+            return;
+        }
+
+        if let Some(unexpected) = host_guard::detect_unexpected_anticheat_in_dir(&ctx.game_dir) {
+            logging::warn(
+                "canary",
+                format!("Unexpected anti-cheat entry '{unexpected}' detected; hibernating safely"),
+            );
+            return;
+        }
+
+        let mods = host_guard::detect_coexisting_mods(&ctx.game_dir);
         if mods.hachimi_present || mods.horseact_present {
             logging::info(
                 "bootstrap",
@@ -45,9 +89,11 @@ mod windows_lifecycle {
             std::thread::sleep(Duration::from_millis(300));
         }
 
-        crate::il2cpp::initialize_and_verify(game_dir);
+        crate::il2cpp::initialize_and_verify(&ctx.game_dir);
     }
 
+    /// Minimal Loader-Lock-safe `DLL_PROCESS_ATTACH` handler.
+    /// All disk I/O, config parsing, canary checks, and logging are deferred to the worker thread.
     pub fn on_process_attach(hmodule: HMODULE) -> bool {
         let is_version_proxy = module_path(Some(hmodule))
             .and_then(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_owned))
@@ -72,46 +118,19 @@ mod windows_lifecycle {
         let Some(game_dir) = exe_path.parent().map(PathBuf::from) else {
             return true;
         };
-        let _ = GAME_DIR.set(game_dir.clone());
+        let host_exe = exe_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("unknown")
+            .to_owned();
 
-        let cfg_outcome = config::load_from_path(&config::default_config_path(&game_dir));
-        logging::init_global(
-            logging::default_log_path(&game_dir),
-            cfg_outcome.config.diagnostics,
-        );
-        logging::info(
-            "bootstrap",
-            format!(
-                "Howa v{} attached (proxy_mode={})",
-                env!("CARGO_PKG_VERSION"),
-                is_version_proxy
-            ),
-        );
+        let _ = BOOTSTRAP_CTX.set(BootstrapContext {
+            game_dir,
+            host_exe,
+            is_version_proxy,
+        });
 
-        if let ConfigLoadStatus::InvalidFallback(reason) = &cfg_outcome.status {
-            logging::warn(
-                "config",
-                format!("Invalid config.json ({reason}); using safe defaults"),
-            );
-        }
-
-        if !cfg_outcome.config.enabled {
-            logging::info("bootstrap", "Howa is disabled in config.json; skipping IL2CPP init");
-            return true;
-        }
-
-        if let Some(unexpected) = host_guard::detect_unexpected_anticheat_in_dir(&game_dir) {
-            logging::warn(
-                "canary",
-                format!("Unexpected anti-cheat entry '{unexpected}' detected; hibernating safely"),
-            );
-            return true;
-        }
-
-        if let Err(e) = loader_watch::start(on_il2cpp_ready) {
-            logging::error("bootstrap", format!("Failed to start loader watcher: {e}"));
-        }
-
+        let _ = loader_watch::start(on_il2cpp_ready);
         true
     }
 

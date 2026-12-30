@@ -143,7 +143,7 @@ pub fn extract_table_known_rva(
 }
 
 /// Tier 3: Dynamic byte-pattern scan in `.text` for `lea rdx, [rip + disp32]` (`48 8D 15 ?? ?? ?? ??`)
-/// repeated for all 242 symbols with consistent stride in `0x20..=0x38`.
+/// repeated for all `SYMBOL_LIST.len()` symbols with consistent stride in `0x20..=0x38`.
 pub fn extract_table_pattern_scan(
     unity_bytes: &[u8],
     game_exports: &HashSet<String>,
@@ -207,7 +207,10 @@ pub fn extract_table_pattern_scan(
         }
     }
 
-    Err("Tier 3 pattern scan could not locate 242-entry IL2CPP symbol table".to_string())
+    Err(format!(
+        "Tier 3 pattern scan could not locate {}-entry IL2CPP symbol table",
+        SYMBOL_LIST.len()
+    ))
 }
 
 fn has_lea_rdx(pe: &PeFile<'_>, image: &[u8], disp_rva: u32) -> bool {
@@ -248,7 +251,31 @@ fn try_collect_sequence(
 }
 
 #[cfg(windows)]
+fn extract_exports_from_loaded_module(module_base: usize) -> Result<HashSet<String>, String> {
+    use pelite::pe64::PeView;
+
+    let pe = unsafe { PeView::module(module_base as *const u8) };
+    let exports = pe
+        .exports()
+        .map_err(|e| format!("loaded GameAssembly exports missing: {e}"))?;
+    let by = exports
+        .by()
+        .map_err(|e| format!("loaded GameAssembly export directory invalid: {e}"))?;
+
+    let mut set = HashSet::new();
+    for item in by.iter_names() {
+        if let (Ok(name), _) = item
+            && let Ok(s) = name.to_str()
+        {
+            set.insert(s.to_owned());
+        }
+    }
+    Ok(set)
+}
+
+#[cfg(windows)]
 pub fn resolve_for_game(game_dir: &Path, game_assembly_handle: usize) -> Result<ResolvedSymbols, String> {
+    use pelite::FileMap;
     use windows::core::PCSTR;
     use windows::Win32::Foundation::HMODULE;
     use windows::Win32::System::LibraryLoader::GetProcAddress;
@@ -258,19 +285,17 @@ pub fn resolve_for_game(game_dir: &Path, game_assembly_handle: usize) -> Result<
         return Ok(ResolvedSymbols::direct_export());
     }
 
-    let game_assembly_path = game_dir.join("GameAssembly.dll");
-    let game_bytes = std::fs::read(&game_assembly_path)
-        .map_err(|e| format!("failed to read GameAssembly.dll: {e}"))?;
-    let game_exports = extract_exports_from_pe(&game_bytes)?;
+    let game_exports = extract_exports_from_loaded_module(game_assembly_handle)?;
 
     let unity_path = select_unity_player_path(game_dir);
-    let unity_bytes = std::fs::read(&unity_path)
-        .map_err(|e| format!("failed to read {}: {e}", unity_path.display()))?;
+    let unity_map = FileMap::open(&unity_path)
+        .map_err(|e| format!("failed to map {}: {e}", unity_path.display()))?;
+    let unity_bytes = unity_map.as_ref();
 
-    if let Ok(map) = extract_table_known_rva(&unity_bytes, &game_exports, KNOWN_START_RVA) {
+    if let Ok(map) = extract_table_known_rva(unity_bytes, &game_exports, KNOWN_START_RVA) {
         return Ok(ResolvedSymbols::from_map(ResolutionTier::KnownRva, map));
     }
 
-    let map = extract_table_pattern_scan(&unity_bytes, &game_exports)?;
+    let map = extract_table_pattern_scan(unity_bytes, &game_exports)?;
     Ok(ResolvedSymbols::from_map(ResolutionTier::PatternScan, map))
 }
