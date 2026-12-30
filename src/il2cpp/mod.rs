@@ -1,9 +1,11 @@
 pub mod api;
+pub mod metadata;
+pub mod reader;
 pub mod symbol_resolver;
 pub mod symbols_list;
 
 #[cfg(windows)]
-pub fn initialize_and_verify(game_dir: &std::path::Path) {
+pub fn initialize_and_verify(game_dir: &std::path::Path) -> Option<api::Il2CppApi> {
     use crate::logging;
     use std::time::Duration;
     use windows::core::w;
@@ -16,7 +18,7 @@ pub fn initialize_and_verify(game_dir: &std::path::Path) {
         Ok(h) if !h.is_invalid() => h.0 as usize,
         _ => {
             logging::error("il2cpp", "GameAssembly.dll is not loaded");
-            return;
+            return None;
         }
     };
 
@@ -24,7 +26,7 @@ pub fn initialize_and_verify(game_dir: &std::path::Path) {
         Ok(r) => r,
         Err(e) => {
             logging::error("il2cpp", format!("Symbol resolution failed: {e}"));
-            return;
+            return None;
         }
     };
 
@@ -41,7 +43,7 @@ pub fn initialize_and_verify(game_dir: &std::path::Path) {
         Ok(a) => a,
         Err(e) => {
             logging::error("il2cpp", format!("Il2CppApi initialization failed: {e}"));
-            return;
+            return None;
         }
     };
 
@@ -71,7 +73,7 @@ pub fn initialize_and_verify(game_dir: &std::path::Path) {
                         ),
                     );
                     drop(attachment);
-                    return;
+                    return Some(api);
                 }
                 last_error = None;
             }
@@ -97,4 +99,6 @@ pub fn initialize_and_verify(game_dir: &std::path::Path) {
             ),
         );
     }
+
+    None
 }
