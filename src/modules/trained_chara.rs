@@ -1,0 +1,185 @@
+use super::{runtime, CaptureModule, ModuleStatus};
+use crate::config::HowaConfig;
+use crate::hook::engine::{install_hook, safe_capture_guard};
+use crate::il2cpp::api::{Il2CppApi, Il2CppImage, Il2CppMethod, Il2CppObject};
+use crate::il2cpp::metadata::{
+    find_class, find_method_by_name, find_methods_by_param_type, method_address, method_is_static,
+};
+use crate::il2cpp::reader::read_trained_chara_batch;
+use crate::logging;
+use crate::pipeline::CaptureEvent;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static ORIG_UPDATE_ALL: AtomicUsize = AtomicUsize::new(0);
+static ORIG_SET_TRAINED_CHARA_DATA: AtomicUsize = AtomicUsize::new(0);
+
+type InstanceArrayFn =
+    unsafe extern "C" fn(*mut Il2CppObject, *mut Il2CppObject, *const Il2CppMethod);
+type StaticArrayFn = unsafe extern "C" fn(*mut Il2CppObject, *const Il2CppMethod);
+
+pub struct TrainedCharaCacheModule;
+
+impl CaptureModule for TrainedCharaCacheModule {
+    fn id(&self) -> &'static str {
+        "trained_chara_cache"
+    }
+
+    fn is_enabled(&self, config: &HowaConfig) -> bool {
+        config.modules.team_trials && config.modules.enrich_trained_chara
+    }
+
+    unsafe fn install(&self, api: &Il2CppApi, image: *const Il2CppImage) -> ModuleStatus {
+        let mut active_count = 0usize;
+
+        // 1. Hook WorkTrainedCharaData.UpdateAll(TrainedChara[])
+        let candidates = unsafe { find_methods_by_param_type(api, image, "TrainedChara[]") };
+        let update_all = candidates
+            .iter()
+            .find(|c| {
+                c.class_name.contains("WorkTrainedCharaData") && c.method_name.contains("UpdateAll")
+            })
+            .or_else(|| candidates.first());
+
+        if let Some(cand) = update_all {
+            if let Some(addr) = unsafe { method_address(cand.method) } {
+                let detour = if cand.is_static {
+                    update_all_static_hook as *const () as usize
+                } else {
+                    update_all_instance_hook as *const () as usize
+                };
+                match unsafe { install_hook(addr, detour) } {
+                    Ok(orig) => {
+                        ORIG_UPDATE_ALL.store(orig, Ordering::Release);
+                        active_count += 1;
+                        logging::info(
+                            "trained_chara",
+                            format!(
+                                "Hooked {}.{} (static={})",
+                                cand.class_name, cand.method_name, cand.is_static
+                            ),
+                        );
+                    }
+                    Err(e) => {
+                        logging::warn(
+                            "trained_chara",
+                            format!("Failed hooking {}.{}: {e}", cand.class_name, cand.method_name),
+                        );
+                    }
+                }
+            }
+        } else {
+            logging::warn(
+                "trained_chara",
+                "No WorkTrainedCharaData.UpdateAll candidate found",
+            );
+        }
+
+        // 2. Hook Gallop.RaceUtil.SetTrainedCharaData(TrainedChara[])
+        let race_util = unsafe { find_class(api, image, c"Gallop", c"RaceUtil") };
+        let set_method =
+            unsafe { find_method_by_name(api, race_util, c"SetTrainedCharaData", 1) };
+        if let Some(addr) = unsafe { method_address(set_method) } {
+            let is_static = unsafe { method_is_static(api, set_method) };
+            let detour = if is_static {
+                set_trained_chara_static_hook as *const () as usize
+            } else {
+                set_trained_chara_instance_hook as *const () as usize
+            };
+            match unsafe { install_hook(addr, detour) } {
+                Ok(orig) => {
+                    ORIG_SET_TRAINED_CHARA_DATA.store(orig, Ordering::Release);
+                    active_count += 1;
+                    logging::info(
+                        "trained_chara",
+                        format!("Hooked Gallop.RaceUtil.SetTrainedCharaData (static={is_static})"),
+                    );
+                }
+                Err(e) => {
+                    logging::warn(
+                        "trained_chara",
+                        format!("Failed hooking RaceUtil.SetTrainedCharaData: {e}"),
+                    );
+                }
+            }
+        } else {
+            logging::warn(
+                "trained_chara",
+                "Gallop.RaceUtil.SetTrainedCharaData not found",
+            );
+        }
+
+        match active_count {
+            2 => ModuleStatus::Active,
+            1 => ModuleStatus::Degraded,
+            _ => ModuleStatus::Missing,
+        }
+    }
+}
+
+fn capture_trained_chara_array(source: &'static str, arr: *mut Il2CppObject) {
+    if arr.is_null() {
+        return;
+    }
+    safe_capture_guard(source, || {
+        let Some(rt) = runtime() else { return };
+        let Ok(_att) = rt.api.attach_current_thread() else {
+            return;
+        };
+        let entries = unsafe { read_trained_chara_batch(&rt.api, arr, &rt.field_blacklist) };
+        if !entries.is_empty() {
+            let _ = rt
+                .tx
+                .try_send(CaptureEvent::TrainedCharaBatch { source, entries });
+        }
+    });
+}
+
+unsafe extern "C" fn update_all_instance_hook(
+    this: *mut Il2CppObject,
+    arr: *mut Il2CppObject,
+    method: *const Il2CppMethod,
+) {
+    let orig = ORIG_UPDATE_ALL.load(Ordering::Acquire);
+    if orig != 0 {
+        let orig_fn: InstanceArrayFn = unsafe { std::mem::transmute(orig) };
+        unsafe { orig_fn(this, arr, method) };
+    }
+    capture_trained_chara_array("WorkTrainedCharaData.UpdateAll", arr);
+}
+
+unsafe extern "C" fn update_all_static_hook(
+    arr: *mut Il2CppObject,
+    method: *const Il2CppMethod,
+) {
+    let orig = ORIG_UPDATE_ALL.load(Ordering::Acquire);
+    if orig != 0 {
+        let orig_fn: StaticArrayFn = unsafe { std::mem::transmute(orig) };
+        unsafe { orig_fn(arr, method) };
+    }
+    capture_trained_chara_array("WorkTrainedCharaData.UpdateAll", arr);
+}
+
+unsafe extern "C" fn set_trained_chara_static_hook(
+    arr: *mut Il2CppObject,
+    method: *const Il2CppMethod,
+) {
+    capture_trained_chara_array("RaceUtil.SetTrainedCharaData", arr);
+    let orig = ORIG_SET_TRAINED_CHARA_DATA.load(Ordering::Acquire);
+    if orig != 0 {
+        let orig_fn: StaticArrayFn = unsafe { std::mem::transmute(orig) };
+        unsafe { orig_fn(arr, method) };
+    }
+}
+
+unsafe extern "C" fn set_trained_chara_instance_hook(
+    this: *mut Il2CppObject,
+    arr: *mut Il2CppObject,
+    method: *const Il2CppMethod,
+) {
+    capture_trained_chara_array("RaceUtil.SetTrainedCharaData", arr);
+    let orig = ORIG_SET_TRAINED_CHARA_DATA.load(Ordering::Acquire);
+    if orig != 0 {
+        let orig_fn: InstanceArrayFn = unsafe { std::mem::transmute(orig) };
+        unsafe { orig_fn(this, arr, method) };
+    }
+}
