@@ -1,0 +1,42 @@
+name: Crash / Compatibility Issue
+description: Report game crashes, Smart App Control / Antivirus blocks, or conflicts with Hachimi / Overlays.
+title: "[Compat]: "
+labels: ["bug", "compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **PRIVACY WARNING:** Do not include personal paths or screenshots showing your Trainer ID.
+  - type: checkboxes
+    id: isolation_check
+    attributes:
+      label: Isolation Check
+      options:
+        - label: I temporarily renamed version.dll to version.dll.bak and confirmed the game launches normally without Howa.
+          required: true
+  - type: input
+    id: os_version
+    attributes:
+      label: OS / Environment
+      placeholder: e.g. Windows 11 24H2 (SAC On/Off) or SteamOS / Proton Experimental
+    validations:
+      required: true
+  - type: input
+    id: howa_version
+    attributes:
+      label: Howa Version
+      placeholder: e.g. 0.1.0
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Symptoms & Coexisting Tools
+      description: Mention Antivirus/SAC alerts, Hachimi mode, Steam/Discord/RivaTuner overlays, etc.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: howa.log & status.json (if generated)
+      render: text

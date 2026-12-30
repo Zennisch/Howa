@@ -1,0 +1,35 @@
+name: Game Update Drift
+description: Report that a new Umamusume Global update broke IL2CPP symbol resolution or Team Trials hooks.
+title: "[Game Update]: "
+labels: ["game-update", "triage"]
+body:
+  - type: input
+    id: steam_build_id
+    attributes:
+      label: New Steam Build ID
+      placeholder: e.g. 12345678
+    validations:
+      required: true
+  - type: input
+    id: howa_version
+    attributes:
+      label: Howa Version
+      placeholder: e.g. 0.1.0
+    validations:
+      required: true
+  - type: textarea
+    id: status_json
+    attributes:
+      label: status.json
+      description: Paste <GameDir>\howa\status.json (look for degraded_reason or symbol_tier).
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: howa.log
+      description: Paste <GameDir>\howa\howa.log.
+      render: text
+    validations:
+      required: true

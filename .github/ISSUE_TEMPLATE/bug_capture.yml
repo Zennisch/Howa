@@ -1,0 +1,51 @@
+name: Capture Bug / Schema Issue
+description: Report missing Team Trials captures, missing trained_chara_data, or malformed TT-*.json output.
+title: "[Bug]: "
+labels: ["bug", "capture"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **PRIVACY WARNING:** Never attach screenshots showing your Trainer ID or raw dumps from other tools containing `viewer_id`. `howa.log` and `status.json` are safe to share.
+  - type: input
+    id: howa_version
+    attributes:
+      label: Howa Version
+      placeholder: e.g. 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: steam_build_id
+    attributes:
+      label: Steam Build ID
+      description: Found in Steam -> Umamusume -> Properties -> Updates.
+      placeholder: e.g. 12345678
+    validations:
+      required: true
+  - type: dropdown
+    id: coexistence
+    attributes:
+      label: Coexisting Mods / Loaders
+      options:
+        - Standalone (Howa version.dll only)
+        - Howa + Hachimi Edge (Cellar stub)
+        - Howa + Hachimi Edge (winhttp.dll)
+        - Howa + Hachimi Edge + horseACT
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue (e.g., TT-*.json not created, missing trained_chara_data, Hakuraku parse error).
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: howa.log & status.json
+      description: Paste the contents of <GameDir>\howa\howa.log and <GameDir>\howa\status.json.
+      render: text
+    validations:
+      required: true
