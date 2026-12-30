@@ -44,15 +44,15 @@ jobs:
             'tungstenite', 'socket2', 'rustls', 'native-tls',
             'isahc', 'surf', 'awc'
           )
-          $lock = Get-Content -Raw Cargo.lock
+          $tree = cargo tree --edges normal --target x86_64-pc-windows-msvc --prefix none | Out-String
           $violations = @()
           foreach ($crate in $forbidden) {
-            if ($lock -match "(?m)^name = `"$crate`"") {
+            if ($tree -match "(?m)^$crate v") {
               $violations += $crate
             }
           }
           if ($violations.Count -gt 0) {
-            Write-Error "Forbidden network crate(s) found in Cargo.lock: $($violations -join ', ')"
+            Write-Error "Forbidden network crate(s) found in Windows dependency tree: $($violations -join ', ')"
             exit 1
           }
           Write-Host "Zero-Network-Crate Audit passed."

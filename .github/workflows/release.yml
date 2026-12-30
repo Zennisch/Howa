@@ -39,10 +39,10 @@ jobs:
             'tungstenite', 'socket2', 'rustls', 'native-tls',
             'isahc', 'surf', 'awc'
           )
-          $lock = Get-Content -Raw Cargo.lock
+          $tree = cargo tree --edges normal --target x86_64-pc-windows-msvc --prefix none | Out-String
           foreach ($crate in $forbidden) {
-            if ($lock -match "(?m)^name = `"$crate`"") {
-              Write-Error "Forbidden network crate found in Cargo.lock: $crate"
+            if ($tree -match "(?m)^$crate v") {
+              Write-Error "Forbidden network crate found in Windows dependency tree: $crate"
               exit 1
             }
           }
