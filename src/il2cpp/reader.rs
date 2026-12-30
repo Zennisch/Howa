@@ -15,10 +15,18 @@ const MAX_OBJECT_DEPTH: usize = 50;
 const MAX_ARRAY_LENGTH: u32 = 2000;
 const MAX_STRING_LEN: usize = 1_000_000;
 
-static ENUM_CACHE: OnceLock<Mutex<HashMap<String, Vec<(i32, String)>>>> = OnceLock::new();
+type EnumEntryMap = HashMap<String, Vec<(i32, String)>>;
 
-fn enum_cache() -> &'static Mutex<HashMap<String, Vec<(i32, String)>>> {
+static ENUM_CACHE: OnceLock<Mutex<EnumEntryMap>> = OnceLock::new();
+
+fn enum_cache() -> &'static Mutex<EnumEntryMap> {
     ENUM_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+struct ReadCtx<'a> {
+    visited: HashSet<usize>,
+    blacklist: &'a [String],
+    keep_fields: &'a [&'a str],
 }
 
 fn is_field_skipped(name: &str, blacklist: &[String], keep_fields: &[&str]) -> bool {
@@ -28,16 +36,26 @@ fn is_field_skipped(name: &str, blacklist: &[String], keep_fields: &[&str]) -> b
     blacklist.iter().any(|b| b == name)
 }
 
+/// # Safety
+///
+/// `api` and `obj` must be valid pointers for a live IL2CPP object on an attached thread.
 pub unsafe fn convert_object_to_value(
     api: &Il2CppApi,
     obj: *mut Il2CppObject,
     blacklist: &[String],
     keep_fields: &[&str],
 ) -> Value {
-    let mut visited = HashSet::new();
-    unsafe { convert_object_inner(api, obj, 0, &mut visited, blacklist, keep_fields) }
+    let mut ctx = ReadCtx {
+        visited: HashSet::new(),
+        blacklist,
+        keep_fields,
+    };
+    unsafe { convert_object_inner(api, obj, 0, &mut ctx) }
 }
 
+/// # Safety
+///
+/// `api` and `array_obj` must be valid pointers for a live `TrainedChara[]` array on an attached thread.
 pub unsafe fn read_trained_chara_batch(
     api: &Il2CppApi,
     array_obj: *mut Il2CppObject,
@@ -115,6 +133,9 @@ unsafe fn field_addr(api: &Il2CppApi, obj: *mut Il2CppObject, field_name: &str) 
     unsafe { (obj as *const u8).add(offset) }
 }
 
+/// # Safety
+///
+/// `api` and `obj` must be valid pointers for a live IL2CPP object on an attached thread.
 pub unsafe fn read_i32_field(
     api: &Il2CppApi,
     obj: *mut Il2CppObject,
@@ -124,6 +145,9 @@ pub unsafe fn read_i32_field(
     (!addr.is_null()).then(|| unsafe { *(addr as *const i32) })
 }
 
+/// # Safety
+///
+/// `api` and `obj` must be valid pointers for a live IL2CPP object on an attached thread.
 pub unsafe fn read_i64_field(
     api: &Il2CppApi,
     obj: *mut Il2CppObject,
@@ -260,9 +284,7 @@ unsafe fn read_value_from_addr(
     type_enum: i32,
     ftype: *const Il2CppType,
     depth: usize,
-    visited: &mut HashSet<usize>,
-    blacklist: &[String],
-    keep_fields: &[&str],
+    ctx: &mut ReadCtx<'_>,
 ) -> Value {
     match type_enum {
         0x2 => Value::Bool(unsafe { *(addr as *const bool) }),
@@ -276,7 +298,7 @@ unsafe fn read_value_from_addr(
             .unwrap_or(Value::Null),
         0xE | 0x12 | 0x1D | 0x15 => {
             let ptr = unsafe { *(addr as *const *mut Il2CppObject) };
-            unsafe { convert_object_inner(api, ptr, depth + 1, visited, blacklist, keep_fields) }
+            unsafe { convert_object_inner(api, ptr, depth + 1, ctx) }
         }
         0x11 => {
             if !ftype.is_null() {
@@ -299,17 +321,7 @@ unsafe fn read_value_from_addr(
                     if unsafe { (api.class_is_enum)(klass) } {
                         return unsafe { resolve_enum_to_string(api, addr, klass) };
                     }
-                    return unsafe {
-                        convert_struct_inner(
-                            api,
-                            addr,
-                            klass,
-                            depth + 1,
-                            visited,
-                            blacklist,
-                            keep_fields,
-                        )
-                    };
+                    return unsafe { convert_struct_inner(api, addr, klass, depth + 1, ctx) };
                 }
             }
             Value::String("UnknownStruct".to_string())
@@ -323,9 +335,7 @@ unsafe fn convert_struct_inner(
     struct_ptr: *const u8,
     klass: *mut Il2CppClass,
     depth: usize,
-    visited: &mut HashSet<usize>,
-    blacklist: &[String],
-    keep_fields: &[&str],
+    ctx: &mut ReadCtx<'_>,
 ) -> Value {
     if depth > MAX_OBJECT_DEPTH {
         return Value::String("<Max Depth>".to_string());
@@ -348,7 +358,7 @@ unsafe fn convert_struct_inner(
         let name = unsafe { CStr::from_ptr(name_ptr) }
             .to_string_lossy()
             .into_owned();
-        if is_field_skipped(&name, blacklist, keep_fields) {
+        if is_field_skipped(&name, ctx.blacklist, ctx.keep_fields) {
             continue;
         }
 
@@ -365,18 +375,7 @@ unsafe fn convert_struct_inner(
         }
         let type_enum = unsafe { (api.type_get_type)(ftype) };
 
-        let val = unsafe {
-            read_value_from_addr(
-                api,
-                field_addr,
-                type_enum,
-                ftype,
-                depth,
-                visited,
-                blacklist,
-                keep_fields,
-            )
-        };
+        let val = unsafe { read_value_from_addr(api, field_addr, type_enum, ftype, depth, ctx) };
         map.insert(name, val);
     }
 
@@ -387,26 +386,24 @@ unsafe fn convert_object_inner(
     api: &Il2CppApi,
     obj: *mut Il2CppObject,
     depth: usize,
-    visited: &mut HashSet<usize>,
-    blacklist: &[String],
-    keep_fields: &[&str],
+    ctx: &mut ReadCtx<'_>,
 ) -> Value {
     if obj.is_null() {
         return Value::Null;
     }
 
     let obj_addr = obj as usize;
-    if visited.contains(&obj_addr) {
+    if ctx.visited.contains(&obj_addr) {
         return Value::String(format!("<Cycle: {obj_addr:#x}>"));
     }
     if depth > MAX_OBJECT_DEPTH {
         return Value::String("<Max Depth>".to_string());
     }
-    visited.insert(obj_addr);
+    ctx.visited.insert(obj_addr);
 
     let klass = unsafe { (api.object_get_class)(obj) };
     if klass.is_null() {
-        visited.remove(&obj_addr);
+        ctx.visited.remove(&obj_addr);
         return Value::Null;
     }
 
@@ -424,18 +421,18 @@ unsafe fn convert_object_inner(
         let data_start = unsafe { (obj as *const u8).add(0x20) };
 
         if len > MAX_ARRAY_LENGTH {
-            visited.remove(&obj_addr);
+            ctx.visited.remove(&obj_addr);
             return Value::String(format!("<Array len={len} (Truncated)>"));
         }
 
         if class_name == "Int32[]" || class_name == "System.Int32[]" {
             let items = unsafe { slice::from_raw_parts(data_start as *const i32, len as usize) };
-            visited.remove(&obj_addr);
+            ctx.visited.remove(&obj_addr);
             return Value::Array(items.iter().map(|v| Value::Number(Number::from(*v))).collect());
         }
         if class_name == "Single[]" || class_name == "System.Single[]" {
             let items = unsafe { slice::from_raw_parts(data_start as *const f32, len as usize) };
-            visited.remove(&obj_addr);
+            ctx.visited.remove(&obj_addr);
             return Value::Array(
                 items
                     .iter()
@@ -449,12 +446,12 @@ unsafe fn convert_object_inner(
         }
         if class_name == "Byte[]" || class_name == "System.Byte[]" {
             let items = unsafe { slice::from_raw_parts(data_start, len as usize) };
-            visited.remove(&obj_addr);
+            ctx.visited.remove(&obj_addr);
             return Value::Array(items.iter().map(|v| Value::Number(Number::from(*v))).collect());
         }
         if class_name == "Boolean[]" || class_name == "System.Boolean[]" {
             let items = unsafe { slice::from_raw_parts(data_start as *const bool, len as usize) };
-            visited.remove(&obj_addr);
+            ctx.visited.remove(&obj_addr);
             return Value::Array(items.iter().map(|v| Value::Bool(*v)).collect());
         }
 
@@ -465,11 +462,9 @@ unsafe fn convert_object_inner(
                 let mut vec = Vec::with_capacity(len as usize);
                 for i in 0..len as usize {
                     let elem_ptr = unsafe { *(data_start as *const *mut Il2CppObject).add(i) };
-                    vec.push(unsafe {
-                        convert_object_inner(api, elem_ptr, depth + 1, visited, blacklist, keep_fields)
-                    });
+                    vec.push(unsafe { convert_object_inner(api, elem_ptr, depth + 1, ctx) });
                 }
-                visited.remove(&obj_addr);
+                ctx.visited.remove(&obj_addr);
                 return Value::Array(vec);
             } else {
                 let mut align = 0u32;
@@ -492,32 +487,14 @@ unsafe fn convert_object_inner(
                         } else if elem_name.starts_with("Obscured") {
                             unsafe { try_decrypt_obscured(api, elem_ptr, elem_class, &elem_name) }
                                 .unwrap_or_else(|| unsafe {
-                                    convert_struct_inner(
-                                        api,
-                                        elem_ptr,
-                                        elem_class,
-                                        depth + 1,
-                                        visited,
-                                        blacklist,
-                                        keep_fields,
-                                    )
+                                    convert_struct_inner(api, elem_ptr, elem_class, depth + 1, ctx)
                                 })
                         } else {
-                            unsafe {
-                                convert_struct_inner(
-                                    api,
-                                    elem_ptr,
-                                    elem_class,
-                                    depth + 1,
-                                    visited,
-                                    blacklist,
-                                    keep_fields,
-                                )
-                            }
+                            unsafe { convert_struct_inner(api, elem_ptr, elem_class, depth + 1, ctx) }
                         };
                         vec.push(val);
                     }
-                    visited.remove(&obj_addr);
+                    ctx.visited.remove(&obj_addr);
                     return Value::Array(vec);
                 }
             }
@@ -526,7 +503,7 @@ unsafe fn convert_object_inner(
 
     if class_name == "String" {
         let len_raw = unsafe { *((obj as *const u8).add(0x10) as *const i32) };
-        visited.remove(&obj_addr);
+        ctx.visited.remove(&obj_addr);
         if len_raw > 0 && (len_raw as usize) <= MAX_STRING_LEN {
             let chars_ptr = unsafe { (obj as *const u8).add(0x14) as *const u16 };
             let slice = unsafe { slice::from_raw_parts(chars_ptr, len_raw as usize) };
@@ -554,7 +531,7 @@ unsafe fn convert_object_inner(
             let name = unsafe { CStr::from_ptr(name_ptr) }
                 .to_string_lossy()
                 .into_owned();
-            if is_field_skipped(&name, blacklist, keep_fields) {
+            if is_field_skipped(&name, ctx.blacklist, ctx.keep_fields) {
                 continue;
             }
 
@@ -565,18 +542,7 @@ unsafe fn convert_object_inner(
             }
             let type_enum = unsafe { (api.type_get_type)(ftype) };
             let field_addr = unsafe { (obj as *const u8).add(offset) };
-            let val = unsafe {
-                read_value_from_addr(
-                    api,
-                    field_addr,
-                    type_enum,
-                    ftype,
-                    depth,
-                    visited,
-                    blacklist,
-                    keep_fields,
-                )
-            };
+            let val = unsafe { read_value_from_addr(api, field_addr, type_enum, ftype, depth, ctx) };
             map.insert(name, val);
         }
 
@@ -592,6 +558,6 @@ unsafe fn convert_object_inner(
         }
     }
 
-    visited.remove(&obj_addr);
+    ctx.visited.remove(&obj_addr);
     Value::Object(map)
 }

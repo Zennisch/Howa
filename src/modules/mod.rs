@@ -56,6 +56,10 @@ pub trait CaptureModule {
     fn is_enabled(&self, config: &HowaConfig) -> bool;
     /// Installs hooks for this module against the live `umamusume.dll` image.
     /// Must fail-closed per module and never panic.
+    ///
+    /// # Safety
+    ///
+    /// `api` and `image` must be valid handles for the live IL2CPP domain.
     unsafe fn install(
         &self,
         api: &Il2CppApi,

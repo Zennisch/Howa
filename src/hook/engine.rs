@@ -15,6 +15,11 @@ fn hook_lock() -> &'static Mutex<()> {
 
 /// Installs and enables an inline detour hook using `MinHook`, serialized by a mutex.
 /// Returns the trampoline address on success.
+///
+/// # Safety
+///
+/// `target_addr` must point to a valid, executable function prologue and `detour_addr`
+/// must match its exact ABI signature.
 pub unsafe fn install_hook(target_addr: usize, detour_addr: usize) -> Result<usize, String> {
     if target_addr == 0 || detour_addr == 0 {
         return Err("target or detour address is zero".to_string());

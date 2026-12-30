@@ -10,9 +10,12 @@ mod windows_lifecycle {
     use super::{host_guard, loader_watch, proxy_version, singleton};
     use crate::config::{self, ConfigLoadStatus};
     use crate::logging;
+    use crate::modules::{init_runtime, install_default_modules};
+    use crate::pipeline::worker::CapturePipeline;
+    use crate::pipeline::{resolve_output_dir, PipelineConfig};
     use std::ffi::c_void;
     use std::path::PathBuf;
-    use std::sync::OnceLock;
+    use std::sync::{Mutex, OnceLock};
     use std::time::Duration;
     use windows::Win32::Foundation::{HMODULE, MAX_PATH};
     use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
@@ -24,6 +27,7 @@ mod windows_lifecycle {
     }
 
     static BOOTSTRAP_CTX: OnceLock<BootstrapContext> = OnceLock::new();
+    static PIPELINE: OnceLock<Mutex<Option<CapturePipeline>>> = OnceLock::new();
 
     fn module_path(hmodule: Option<HMODULE>) -> Option<PathBuf> {
         let mut buf = [0u16; MAX_PATH as usize];
@@ -77,23 +81,45 @@ mod windows_lifecycle {
             return;
         }
 
-        let mods = host_guard::detect_coexisting_mods(&ctx.game_dir);
-        if mods.hachimi_present || mods.horseact_present {
+        let initial_mods = host_guard::detect_coexisting_mods(&ctx.game_dir);
+        if initial_mods.hachimi_present || initial_mods.horseact_present {
+            logging::info(
+                "bootstrap",
+                "Hachimi / plugin environment detected; waiting 500ms settle delay",
+            );
+            std::thread::sleep(Duration::from_millis(500));
+            let settled_mods = host_guard::detect_coexisting_mods(&ctx.game_dir);
             logging::info(
                 "bootstrap",
                 format!(
-                    "Coexisting mods detected (hachimi={}, horseACT={}); waiting 300ms settle delay",
-                    mods.hachimi_present, mods.horseact_present
+                    "Post-settle coexistence status (hachimi={}, horseACT={})",
+                    settled_mods.hachimi_present, settled_mods.horseact_present
                 ),
             );
-            std::thread::sleep(Duration::from_millis(300));
         }
 
-        crate::il2cpp::initialize_and_verify(&ctx.game_dir);
+        let Some(api) = crate::il2cpp::initialize_and_verify(&ctx.game_dir) else {
+            return;
+        };
+
+        let output_dir = resolve_output_dir(cfg_outcome.config.output_dir.as_deref(), &ctx.game_dir);
+        logging::info(
+            "pipeline",
+            format!("Output directory: {}", output_dir.display()),
+        );
+
+        let pipeline = CapturePipeline::spawn(PipelineConfig {
+            output_dir,
+            enrich_trained_chara: cfg_outcome.config.modules.enrich_trained_chara,
+        });
+        let tx = pipeline.sender();
+        let _ = PIPELINE.set(Mutex::new(Some(pipeline)));
+
+        init_runtime(api, cfg_outcome.config.field_blacklist.clone(), tx);
+        install_default_modules(&api, &cfg_outcome.config);
     }
 
     /// Minimal Loader-Lock-safe `DLL_PROCESS_ATTACH` handler.
-    /// All disk I/O, config parsing, canary checks, and logging are deferred to the worker thread.
     pub fn on_process_attach(hmodule: HMODULE) -> bool {
         let is_version_proxy = module_path(Some(hmodule))
             .and_then(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_owned))
@@ -107,7 +133,6 @@ mod windows_lifecycle {
             return true;
         };
         if !host_guard::is_supported_game_exe_path(&exe_path) {
-            // Non-game host (e.g., UmaHowa SAC Pre-Flight Probe): stay no-op and succeed immediately.
             return true;
         }
 
@@ -137,6 +162,17 @@ mod windows_lifecycle {
     pub fn on_process_detach(reserved: *mut c_void) {
         if reserved.is_null() {
             loader_watch::unregister();
+            if let Some(lock) = PIPELINE.get()
+                && let Ok(mut guard) = lock.try_lock()
+                && let Some(mut pipeline) = guard.take()
+            {
+                pipeline.shutdown_and_join();
+            }
+        } else if let Some(lock) = PIPELINE.get()
+            && let Ok(guard) = lock.try_lock()
+            && let Some(ref pipeline) = *guard
+        {
+            pipeline.signal_shutdown_nonblocking();
         }
         logging::flush_global_nonblocking();
     }

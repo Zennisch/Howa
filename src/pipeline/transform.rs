@@ -71,11 +71,11 @@ fn normalize_trained_chara_key(name: &str, is_root: bool) -> String {
     result
 }
 
-fn lookup_cached_trained_chara<'a>(
-    cache: &'a HashMap<(i64, i32), Value>,
+fn lookup_cached_trained_chara(
+    cache: &HashMap<(i64, i32), Value>,
     viewer_id: i64,
     trained_chara_id: i32,
-) -> Option<&'a Value> {
+) -> Option<&Value> {
     if viewer_id != 0 {
         return cache.get(&(viewer_id, trained_chara_id));
     }

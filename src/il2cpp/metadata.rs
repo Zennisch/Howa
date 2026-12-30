@@ -13,6 +13,9 @@ pub struct MethodCandidate {
     pub is_static: bool,
 }
 
+/// # Safety
+///
+/// `api` must contain valid IL2CPP function pointers for the active domain.
 pub unsafe fn find_target_image(api: &Il2CppApi) -> Option<*const Il2CppImage> {
     let domain = unsafe { (api.domain_get)() };
     if domain.is_null() {
@@ -50,6 +53,9 @@ pub unsafe fn find_target_image(api: &Il2CppApi) -> Option<*const Il2CppImage> {
     None
 }
 
+/// # Safety
+///
+/// `method` must be null or point to a valid `MethodInfo` whose first field is `methodPointer`.
 pub unsafe fn method_address(method: *const Il2CppMethod) -> Option<usize> {
     if method.is_null() {
         return None;
@@ -58,6 +64,9 @@ pub unsafe fn method_address(method: *const Il2CppMethod) -> Option<usize> {
     (addr != 0).then_some(addr)
 }
 
+/// # Safety
+///
+/// `api` and `method` must be valid pointers for the live IL2CPP domain.
 pub unsafe fn method_is_static(api: &Il2CppApi, method: *const Il2CppMethod) -> bool {
     if method.is_null() {
         return false;
@@ -67,6 +76,9 @@ pub unsafe fn method_is_static(api: &Il2CppApi, method: *const Il2CppMethod) -> 
     (flags & METHOD_ATTRIBUTE_STATIC) != 0
 }
 
+/// # Safety
+///
+/// `api` and `image` must be valid pointers for the live IL2CPP domain.
 pub unsafe fn find_class(
     api: &Il2CppApi,
     image: *const Il2CppImage,
@@ -79,6 +91,9 @@ pub unsafe fn find_class(
     unsafe { (api.class_from_name)(image, namespace.as_ptr(), class_name.as_ptr()) }
 }
 
+/// # Safety
+///
+/// `api` and `klass` must be valid pointers for the live IL2CPP domain.
 pub unsafe fn find_method_by_name(
     api: &Il2CppApi,
     klass: *mut Il2CppClass,
@@ -91,6 +106,9 @@ pub unsafe fn find_method_by_name(
     unsafe { (api.class_get_method_from_name)(klass, method_name.as_ptr(), arg_count) }
 }
 
+/// # Safety
+///
+/// `api` and `image` must be valid pointers for the live IL2CPP domain.
 pub unsafe fn find_methods_by_param_type(
     api: &Il2CppApi,
     image: *const Il2CppImage,
