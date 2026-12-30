@@ -1,5 +1,7 @@
-use howa::pipeline::transform::{enrich_team_trials_json, normalize_trained_chara_value};
-use serde_json::{json, Value};
+use howa::pipeline::transform::{
+    SeenTrainedCharaFilter, enrich_team_trials_json, normalize_trained_chara_value,
+};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 #[test]
@@ -36,8 +38,14 @@ fn normalizes_trained_chara_keys_to_legacy_schema() {
 #[test]
 fn enriches_by_viewer_and_id_or_unique_fallback() {
     let mut cache: HashMap<(i64, i32), Value> = HashMap::new();
-    cache.insert((111, 10), json!({ "id": 10, "supportCardArray": [{ "supportCardId": 30001 }] }));
-    cache.insert((222, 20), json!({ "id": 20, "supportCardArray": [{ "supportCardId": 30002 }] }));
+    cache.insert(
+        (111, 10),
+        json!({ "id": 10, "supportCardArray": [{ "supportCardId": 30001 }] }),
+    );
+    cache.insert(
+        (222, 20),
+        json!({ "id": 20, "supportCardArray": [{ "supportCardId": 30002 }] }),
+    );
     // Ambiguous ID 30 across two viewers
     cache.insert((111, 30), json!({ "id": 30 }));
     cache.insert((222, 30), json!({ "id": 30 }));
@@ -63,4 +71,25 @@ fn enriches_by_viewer_and_id_or_unique_fallback() {
     assert_eq!(horses[0]["trained_chara_data"]["id"], 10);
     assert_eq!(horses[1]["trained_chara_data"]["id"], 20);
     assert!(horses[2].get("trained_chara_data").is_none());
+}
+
+#[test]
+fn seen_filter_skips_only_previously_seen_positive_ids() {
+    let mut filter = SeenTrainedCharaFilter::default();
+
+    assert!(!filter.should_skip(111, 10));
+    filter.mark_seen(111, 10);
+
+    // Same viewer + positive ID is skipped on subsequent calls.
+    assert!(filter.should_skip(111, 10));
+    // New veteran ID or different viewer is not skipped.
+    assert!(!filter.should_skip(111, 11));
+    assert!(!filter.should_skip(222, 10));
+
+    // Non-positive IDs are never marked or skipped.
+    filter.mark_seen(111, 0);
+    filter.mark_seen(111, -1);
+    assert!(!filter.should_skip(111, 0));
+    assert!(!filter.should_skip(111, -1));
+    assert_eq!(filter.len(), 1);
 }

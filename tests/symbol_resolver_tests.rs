@@ -1,6 +1,6 @@
 use howa::il2cpp::symbol_resolver::{
-    extract_exports_from_pe, extract_table_known_rva, extract_table_pattern_scan,
-    select_unity_player_path, KNOWN_START_RVA,
+    KNOWN_START_RVA, extract_exports_from_pe, extract_table_known_rva, extract_table_pattern_scan,
+    select_unity_player_path,
 };
 use howa::il2cpp::symbols_list::SYMBOL_LIST;
 use std::collections::HashSet;
@@ -121,10 +121,7 @@ fn tier3_pattern_scan_recovers_when_rva_shifts() {
     assert_eq!(map["il2cpp_init"].to_str().unwrap(), "obf_000_sym");
     let last_idx = SYMBOL_LIST.len() - 1;
     let last_expected = format!("obf_{last_idx:03}_sym");
-    assert_eq!(
-        map[SYMBOL_LIST[last_idx]].to_str().unwrap(),
-        last_expected
-    );
+    assert_eq!(map[SYMBOL_LIST[last_idx]].to_str().unwrap(), last_expected);
 }
 
 #[test]

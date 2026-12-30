@@ -1,10 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-const SUPPORTED_GAME_EXES: &[&str] = &[
-    "umamusumeprettyderby.exe",
-    "umamusumeprettyderby.exe._",
-];
+const SUPPORTED_GAME_EXES: &[&str] = &["umamusumeprettyderby.exe", "umamusumeprettyderby.exe._"];
 
 const ANTICHEAT_SIGNATURES: &[&str] = &[
     "easyanticheat",
@@ -52,8 +49,8 @@ pub fn detect_unexpected_anticheat_in_dir(game_dir: &Path) -> Option<String> {
 #[cfg(windows)]
 pub fn detect_coexisting_mods(game_dir: &Path) -> CoexistingMods {
     use widestring::U16CString;
-    use windows::core::PCWSTR;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::core::PCWSTR;
 
     fn has_module(name: &str) -> bool {
         let Ok(cstr) = U16CString::from_str(name) else {

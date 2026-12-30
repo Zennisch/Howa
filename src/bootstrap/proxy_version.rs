@@ -3,10 +3,10 @@
 use std::ffi::CStr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use widestring::U16CString;
-use windows::core::{PCSTR, PCWSTR};
 use windows::Win32::Foundation::{HMODULE, MAX_PATH};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+use windows::core::{PCSTR, PCWSTR};
 
 macro_rules! proxy_proc {
     ($name:ident, $orig_var:ident) => {
@@ -66,8 +66,14 @@ pub fn init() -> Result<(), String> {
         get_proc(handle, c"GetFileVersionInfoByHandle"),
         Ordering::Release,
     );
-    GetFileVersionInfoExA_orig.store(get_proc(handle, c"GetFileVersionInfoExA"), Ordering::Release);
-    GetFileVersionInfoExW_orig.store(get_proc(handle, c"GetFileVersionInfoExW"), Ordering::Release);
+    GetFileVersionInfoExA_orig.store(
+        get_proc(handle, c"GetFileVersionInfoExA"),
+        Ordering::Release,
+    );
+    GetFileVersionInfoExW_orig.store(
+        get_proc(handle, c"GetFileVersionInfoExW"),
+        Ordering::Release,
+    );
     GetFileVersionInfoSizeA_orig.store(
         get_proc(handle, c"GetFileVersionInfoSizeA"),
         Ordering::Release,

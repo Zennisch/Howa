@@ -1,4 +1,4 @@
-use super::{runtime, CaptureModule, ModuleStatus};
+use super::{CaptureModule, ModuleStatus, runtime};
 use crate::config::HowaConfig;
 use crate::hook::engine::{install_hook, safe_capture_guard};
 use crate::il2cpp::api::{Il2CppApi, Il2CppImage, Il2CppMethod, Il2CppObject};
@@ -43,7 +43,10 @@ impl CaptureModule for TeamTrialsModule {
         let Some(addr) = (unsafe { method_address(cand.method) }) else {
             logging::warn(
                 "team_trials",
-                format!("{}.{} methodPointer is null", cand.class_name, cand.method_name),
+                format!(
+                    "{}.{} methodPointer is null",
+                    cand.class_name, cand.method_name
+                ),
             );
             return ModuleStatus::Missing;
         };
@@ -69,7 +72,10 @@ impl CaptureModule for TeamTrialsModule {
             Err(e) => {
                 logging::error(
                     "team_trials",
-                    format!("Failed hooking {}.{}: {e}", cand.class_name, cand.method_name),
+                    format!(
+                        "Failed hooking {}.{}: {e}",
+                        cand.class_name, cand.method_name
+                    ),
                 );
                 ModuleStatus::HookRejected
             }
@@ -98,7 +104,10 @@ fn capture_common_response(response: *mut Il2CppObject) {
             captured_at: Local::now(),
             payload,
         }) {
-            logging::warn("team_trials", format!("Failed to enqueue TeamTrials event: {e}"));
+            logging::warn(
+                "team_trials",
+                format!("Failed to enqueue TeamTrials event: {e}"),
+            );
         }
     });
 }

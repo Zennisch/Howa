@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+      - "feature/**"
+      - "bugfix/**"
+  pull_request:
+    branches:
+      - master
+
+jobs:
+  ci:
+    name: Build, Test, Audit & Verify Exports
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run tests
+        run: cargo test --all-targets
+
+      - name: Zero-Network-Crate Audit
+        shell: pwsh
+        run: |
+          $forbidden = @(
+            'reqwest', 'ureq', 'hyper', 'tokio', 'curl',
+            'tungstenite', 'socket2', 'rustls', 'native-tls',
+            'isahc', 'surf', 'awc'
+          )
+          $tree = cargo tree --edges normal --target x86_64-pc-windows-msvc --prefix none | Out-String
+          $violations = @()
+          foreach ($crate in $forbidden) {
+            if ($tree -match "(?m)^$crate v") {
+              $violations += $crate
+            }
+          }
+          if ($violations.Count -gt 0) {
+            Write-Error "Forbidden network crate(s) found in Windows dependency tree: $($violations -join ', ')"
+            exit 1
+          }
+          Write-Host "Zero-Network-Crate Audit passed."
+
+      - name: Build release DLL
+        run: cargo build --release
+
+      - name: Verify PE exports (18 required symbols)
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $dumpbin = Get-ChildItem -Path "$vsPath\VC\Tools\MSVC" -Filter "dumpbin.exe" -Recurse |
+            Where-Object { $_.FullName -match 'Hostx64\\x64' } |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $dumpbin) {
+            Write-Error "dumpbin.exe not found"
+            exit 1
+          }
+
+          $exports = & $dumpbin /EXPORTS target\release\howa.dll | Out-String
+          $required = @(
+            'DllMain',
+            'GetFileVersionInfoA', 'GetFileVersionInfoByHandle',
+            'GetFileVersionInfoExA', 'GetFileVersionInfoExW',
+            'GetFileVersionInfoSizeA', 'GetFileVersionInfoSizeExA',
+            'GetFileVersionInfoSizeExW', 'GetFileVersionInfoSizeW',
+            'GetFileVersionInfoW',
+            'VerFindFileA', 'VerFindFileW',
+            'VerInstallFileA', 'VerInstallFileW',
+            'VerLanguageNameA', 'VerLanguageNameW',
+            'VerQueryValueA', 'VerQueryValueW'
+          )
+          foreach ($sym in $required) {
+            if ($exports -notmatch "\b$sym\b") {
+              Write-Error "Missing required PE export: $sym"
+              exit 1
+            }
+          }
+          Write-Host "PE export verification passed (18/18 symbols present)."

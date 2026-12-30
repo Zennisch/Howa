@@ -1,4 +1,4 @@
-use super::{runtime, CaptureModule, ModuleStatus};
+use super::{CaptureModule, ModuleStatus, runtime};
 use crate::config::HowaConfig;
 use crate::hook::engine::{install_hook, safe_capture_guard};
 use crate::il2cpp::api::{Il2CppApi, Il2CppImage, Il2CppMethod, Il2CppObject};
@@ -8,10 +8,17 @@ use crate::il2cpp::metadata::{
 use crate::il2cpp::reader::read_trained_chara_batch;
 use crate::logging;
 use crate::pipeline::CaptureEvent;
+use crate::pipeline::transform::SeenTrainedCharaFilter;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 static ORIG_UPDATE_ALL: AtomicUsize = AtomicUsize::new(0);
 static ORIG_SET_TRAINED_CHARA_DATA: AtomicUsize = AtomicUsize::new(0);
+static SEEN_UPDATE_ALL_IDS: OnceLock<Mutex<SeenTrainedCharaFilter>> = OnceLock::new();
+
+fn seen_update_all_filter() -> &'static Mutex<SeenTrainedCharaFilter> {
+    SEEN_UPDATE_ALL_IDS.get_or_init(|| Mutex::new(SeenTrainedCharaFilter::default()))
+}
 
 type InstanceArrayFn =
     unsafe extern "C" fn(*mut Il2CppObject, *mut Il2CppObject, *const Il2CppMethod);
@@ -59,7 +66,10 @@ impl CaptureModule for TrainedCharaCacheModule {
                     Err(e) => {
                         logging::warn(
                             "trained_chara",
-                            format!("Failed hooking {}.{}: {e}", cand.class_name, cand.method_name),
+                            format!(
+                                "Failed hooking {}.{}: {e}",
+                                cand.class_name, cand.method_name
+                            ),
                         );
                     }
                 }
@@ -73,8 +83,7 @@ impl CaptureModule for TrainedCharaCacheModule {
 
         // 2. Hook Gallop.RaceUtil.SetTrainedCharaData(TrainedChara[])
         let race_util = unsafe { find_class(api, image, c"Gallop", c"RaceUtil") };
-        let set_method =
-            unsafe { find_method_by_name(api, race_util, c"SetTrainedCharaData", 1) };
+        let set_method = unsafe { find_method_by_name(api, race_util, c"SetTrainedCharaData", 1) };
         if let Some(addr) = unsafe { method_address(set_method) } {
             let is_static = unsafe { method_is_static(api, set_method) };
             let detour = if is_static {
@@ -113,7 +122,11 @@ impl CaptureModule for TrainedCharaCacheModule {
     }
 }
 
-fn capture_trained_chara_array(source: &'static str, arr: *mut Il2CppObject) {
+fn capture_trained_chara_array(
+    source: &'static str,
+    arr: *mut Il2CppObject,
+    use_seen_filter: bool,
+) {
     if arr.is_null() {
         return;
     }
@@ -122,11 +135,41 @@ fn capture_trained_chara_array(source: &'static str, arr: *mut Il2CppObject) {
         let Ok(_att) = rt.api.attach_current_thread() else {
             return;
         };
-        let entries = unsafe { read_trained_chara_batch(&rt.api, arr, &rt.field_blacklist) };
-        if !entries.is_empty() {
-            let _ = rt
-                .tx
-                .try_send(CaptureEvent::TrainedCharaBatch { source, entries });
+        let filter = use_seen_filter.then(seen_update_all_filter);
+        let batch = unsafe { read_trained_chara_batch(&rt.api, arr, &rt.field_blacklist, filter) };
+        if !batch.entries.is_empty() || batch.skipped > 0 {
+            let new_keys: Vec<(i64, i32)> = if use_seen_filter {
+                batch
+                    .entries
+                    .iter()
+                    .map(|e| (e.viewer_id, e.trained_chara_id))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+
+            match rt.tx.try_send(CaptureEvent::TrainedCharaBatch {
+                source,
+                entries: batch.entries,
+                skipped: batch.skipped,
+            }) {
+                Ok(()) => {
+                    if let Some(filter_lock) = filter
+                        && !new_keys.is_empty()
+                        && let Ok(mut guard) = filter_lock.lock()
+                    {
+                        for (viewer_id, trained_chara_id) in new_keys {
+                            guard.mark_seen(viewer_id, trained_chara_id);
+                        }
+                    }
+                }
+                Err(e) => {
+                    logging::warn(
+                        "trained_chara",
+                        format!("Failed to enqueue {source} batch: {e}"),
+                    );
+                }
+            }
         }
     });
 }
@@ -141,19 +184,16 @@ unsafe extern "C" fn update_all_instance_hook(
         let orig_fn: InstanceArrayFn = unsafe { std::mem::transmute(orig) };
         unsafe { orig_fn(this, arr, method) };
     }
-    capture_trained_chara_array("WorkTrainedCharaData.UpdateAll", arr);
+    capture_trained_chara_array("WorkTrainedCharaData.UpdateAll", arr, true);
 }
 
-unsafe extern "C" fn update_all_static_hook(
-    arr: *mut Il2CppObject,
-    method: *const Il2CppMethod,
-) {
+unsafe extern "C" fn update_all_static_hook(arr: *mut Il2CppObject, method: *const Il2CppMethod) {
     let orig = ORIG_UPDATE_ALL.load(Ordering::Acquire);
     if orig != 0 {
         let orig_fn: StaticArrayFn = unsafe { std::mem::transmute(orig) };
         unsafe { orig_fn(arr, method) };
     }
-    capture_trained_chara_array("WorkTrainedCharaData.UpdateAll", arr);
+    capture_trained_chara_array("WorkTrainedCharaData.UpdateAll", arr, true);
 }
 
 unsafe extern "C" fn set_trained_chara_static_hook(
@@ -165,7 +205,7 @@ unsafe extern "C" fn set_trained_chara_static_hook(
         let orig_fn: StaticArrayFn = unsafe { std::mem::transmute(orig) };
         unsafe { orig_fn(arr, method) };
     }
-    capture_trained_chara_array("RaceUtil.SetTrainedCharaData", arr);
+    capture_trained_chara_array("RaceUtil.SetTrainedCharaData", arr, false);
 }
 
 unsafe extern "C" fn set_trained_chara_instance_hook(
@@ -178,5 +218,5 @@ unsafe extern "C" fn set_trained_chara_instance_hook(
         let orig_fn: InstanceArrayFn = unsafe { std::mem::transmute(orig) };
         unsafe { orig_fn(this, arr, method) };
     }
-    capture_trained_chara_array("RaceUtil.SetTrainedCharaData", arr);
+    capture_trained_chara_array("RaceUtil.SetTrainedCharaData", arr, false);
 }

@@ -1,7 +1,7 @@
 use chrono::Local;
 use howa::pipeline::worker::CapturePipeline;
 use howa::pipeline::{CaptureEvent, PipelineConfig, RawTrainedChara};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -22,10 +22,12 @@ fn worker_processes_cache_before_team_trials_in_fifo_order() {
     let mut pipeline = CapturePipeline::spawn(PipelineConfig {
         output_dir: out_dir.clone(),
         enrich_trained_chara: true,
+        status_path: None,
     });
 
     pipeline.try_send(CaptureEvent::TrainedCharaBatch {
         source: "WorkTrainedCharaData.UpdateAll",
+        skipped: 0,
         entries: vec![RawTrainedChara {
             viewer_id: 777888,
             trained_chara_id: 501,
@@ -79,8 +81,8 @@ fn worker_processes_cache_before_team_trials_in_fifo_order() {
     assert_eq!(parsed["horseACT_version"], "1.1.7");
     assert_eq!(parsed["howa_version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(
-        parsed["race_start_params_array"][0]["race_horse_data_array"][0]["trained_chara_data"]
-            ["supportCardArray"][0]["supportCardId"],
+        parsed["race_start_params_array"][0]["race_horse_data_array"][0]["trained_chara_data"]["supportCardArray"]
+            [0]["supportCardId"],
         30100
     );
 

@@ -8,6 +8,7 @@ use crate::il2cpp::api::Il2CppApi;
 use crate::logging;
 use crate::pipeline::CaptureEvent;
 use crossbeam_channel::Sender;
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +28,16 @@ impl ModuleStatus {
             Self::Missing => "Missing",
             Self::HookRejected => "HookRejected",
             Self::Degraded => "Degraded",
+        }
+    }
+
+    pub const fn as_lower_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Disabled => "disabled",
+            Self::Missing => "missing",
+            Self::HookRejected => "hook_rejected",
+            Self::Degraded => "degraded",
         }
     }
 }
@@ -68,7 +79,12 @@ pub trait CaptureModule {
 }
 
 #[cfg(windows)]
-pub fn install_default_modules(api: &Il2CppApi, config: &HowaConfig) {
+pub fn install_default_modules(
+    api: &Il2CppApi,
+    config: &HowaConfig,
+) -> BTreeMap<String, ModuleStatus> {
+    let mut statuses = BTreeMap::new();
+
     let _attachment = match api.attach_current_thread() {
         Ok(att) => att,
         Err(e) => {
@@ -76,13 +92,16 @@ pub fn install_default_modules(api: &Il2CppApi, config: &HowaConfig) {
                 "modules",
                 format!("Failed to attach thread before module installation: {e}"),
             );
-            return;
+            return statuses;
         }
     };
 
     let Some(image) = (unsafe { crate::il2cpp::metadata::find_target_image(api) }) else {
-        logging::error("modules", "Could not locate target assembly image; all modules skipped");
-        return;
+        logging::error(
+            "modules",
+            "Could not locate target assembly image; all modules skipped",
+        );
+        return statuses;
     };
 
     let modules: [&dyn CaptureModule; 2] = [
@@ -92,16 +111,24 @@ pub fn install_default_modules(api: &Il2CppApi, config: &HowaConfig) {
 
     for module in modules {
         if !module.is_enabled(config) {
+            statuses.insert(module.id().to_string(), ModuleStatus::Disabled);
             logging::info(
                 "modules",
-                format!("Module '{}' status={}", module.id(), ModuleStatus::Disabled.as_str()),
+                format!(
+                    "Module '{}' status={}",
+                    module.id(),
+                    ModuleStatus::Disabled.as_str()
+                ),
             );
             continue;
         }
         let status = unsafe { module.install(api, image) };
+        statuses.insert(module.id().to_string(), status);
         logging::info(
             "modules",
             format!("Module '{}' status={}", module.id(), status.as_str()),
         );
     }
+
+    statuses
 }

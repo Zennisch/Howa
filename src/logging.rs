@@ -57,7 +57,12 @@ impl Logger {
         let _ = self.write_line_inner(level, component, message);
     }
 
-    fn write_line_inner(&self, level: LogLevel, component: &str, message: &str) -> std::io::Result<()> {
+    fn write_line_inner(
+        &self,
+        level: LogLevel,
+        component: &str,
+        message: &str,
+    ) -> std::io::Result<()> {
         if let Some(parent) = self.path.parent()
             && !parent.as_os_str().is_empty()
         {

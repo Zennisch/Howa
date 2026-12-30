@@ -1,5 +1,5 @@
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const PII_KEYS: &[&str] = &[
     "viewer_id",
@@ -9,6 +9,31 @@ const PII_KEYS: &[&str] = &[
     "ownerViewerId",
     "_ownerViewerId",
 ];
+
+#[derive(Debug, Default)]
+pub struct SeenTrainedCharaFilter {
+    seen: HashSet<(i64, i32)>,
+}
+
+impl SeenTrainedCharaFilter {
+    pub fn should_skip(&self, viewer_id: i64, trained_chara_id: i32) -> bool {
+        trained_chara_id > 0 && self.seen.contains(&(viewer_id, trained_chara_id))
+    }
+
+    pub fn mark_seen(&mut self, viewer_id: i64, trained_chara_id: i32) {
+        if trained_chara_id > 0 {
+            self.seen.insert((viewer_id, trained_chara_id));
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.seen.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.seen.is_empty()
+    }
+}
 
 pub fn normalize_trained_chara_value(value: &mut Value) {
     normalize_recursive(value, true);

@@ -29,8 +29,9 @@ pub unsafe fn install_hook(target_addr: usize, detour_addr: usize) -> Result<usi
         .lock()
         .map_err(|_| "hook mutex poisoned".to_string())?;
 
-    let trampoline = unsafe { MinHook::create_hook(target_addr as *mut c_void, detour_addr as *mut c_void) }
-        .map_err(|e| format!("MinHook::create_hook failed: {e:?}"))?;
+    let trampoline =
+        unsafe { MinHook::create_hook(target_addr as *mut c_void, detour_addr as *mut c_void) }
+            .map_err(|e| format!("MinHook::create_hook failed: {e:?}"))?;
     unsafe { MinHook::enable_hook(target_addr as *mut c_void) }
         .map_err(|e| format!("MinHook::enable_hook failed: {e:?}"))?;
 
@@ -47,9 +48,13 @@ where
     let seh_result = microseh::try_seh(|| {
         if let Some(func) = opt.take() {
             let panic_res = std::panic::catch_unwind(AssertUnwindSafe(func));
-            if panic_res.is_err() && FAULT_LOG_COUNT.fetch_add(1, Ordering::Relaxed) < MAX_FAULT_LOGS
+            if panic_res.is_err()
+                && FAULT_LOG_COUNT.fetch_add(1, Ordering::Relaxed) < MAX_FAULT_LOGS
             {
-                logging::error("hook", format!("Contained Rust panic inside '{label}' capture"));
+                logging::error(
+                    "hook",
+                    format!("Contained Rust panic inside '{label}' capture"),
+                );
             }
         }
     });

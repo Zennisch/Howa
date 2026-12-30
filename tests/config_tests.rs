@@ -1,6 +1,6 @@
 use howa::config::{
-    default_config_path, load_from_path, parse_and_validate, ConfigLoadStatus, HowaConfig,
-    SUPPORTED_SCHEMA_VERSION,
+    ConfigLoadStatus, HowaConfig, SUPPORTED_SCHEMA_VERSION, default_config_path, load_from_path,
+    parse_and_validate,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -63,7 +63,10 @@ fn invalid_json_falls_back_without_modifying_original_file() {
     fs::write(&path, bad_content).unwrap();
 
     let outcome = load_from_path(&path);
-    assert!(matches!(outcome.status, ConfigLoadStatus::InvalidFallback(_)));
+    assert!(matches!(
+        outcome.status,
+        ConfigLoadStatus::InvalidFallback(_)
+    ));
     assert_eq!(outcome.config, HowaConfig::default());
     assert_eq!(fs::read_to_string(&path).unwrap(), bad_content);
 
