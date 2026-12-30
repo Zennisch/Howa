@@ -1,6 +1,6 @@
 # Howa
 
-**Howa** is a lightweight, **read-only**, **100% offline** Rust DLL telemetry runtime for *Umamusume: Pretty Derby* (Global Steam), built to capture Team Trials match data (`TT-*.json`) for [UmaHowa](https://github.com/Zennisch/Howa) and compatible analyzers such as `hakuraku`.
+**Howa** is a lightweight, **read-only**, **100% offline** Rust DLL telemetry runtime for *Umamusume: Pretty Derby* (Global Steam), built to capture Team Trials match data (`TT-*.json`) for **UmaHowa** and compatible analyzers such as `hakuraku`.
 
 ---
 

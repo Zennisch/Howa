@@ -138,11 +138,38 @@ fn capture_trained_chara_array(
         let filter = use_seen_filter.then(seen_update_all_filter);
         let batch = unsafe { read_trained_chara_batch(&rt.api, arr, &rt.field_blacklist, filter) };
         if !batch.entries.is_empty() || batch.skipped > 0 {
-            let _ = rt.tx.try_send(CaptureEvent::TrainedCharaBatch {
+            let new_keys: Vec<(i64, i32)> = if use_seen_filter {
+                batch
+                    .entries
+                    .iter()
+                    .map(|e| (e.viewer_id, e.trained_chara_id))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+
+            match rt.tx.try_send(CaptureEvent::TrainedCharaBatch {
                 source,
                 entries: batch.entries,
                 skipped: batch.skipped,
-            });
+            }) {
+                Ok(()) => {
+                    if let Some(filter_lock) = filter
+                        && !new_keys.is_empty()
+                        && let Ok(mut guard) = filter_lock.lock()
+                    {
+                        for (viewer_id, trained_chara_id) in new_keys {
+                            guard.mark_seen(viewer_id, trained_chara_id);
+                        }
+                    }
+                }
+                Err(e) => {
+                    logging::warn(
+                        "trained_chara",
+                        format!("Failed to enqueue {source} batch: {e}"),
+                    );
+                }
+            }
         }
     });
 }

@@ -100,12 +100,6 @@ pub unsafe fn read_trained_chara_batch(
         let value =
             unsafe { convert_object_to_value(api, item, blacklist, &["succession_history_array"]) };
 
-        if let Some(filter_lock) = seen_filter
-            && let Ok(mut guard) = filter_lock.lock()
-        {
-            guard.mark_seen(viewer_id, trained_chara_id);
-        }
-
         entries.push(RawTrainedChara {
             viewer_id,
             trained_chara_id,

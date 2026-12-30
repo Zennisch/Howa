@@ -26,8 +26,9 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
-      - name: Run Clippy & Tests
+      - name: Check formatting, Clippy & Tests
         run: |
+          cargo fmt --all -- --check
           cargo clippy --all-targets -- -D warnings
           cargo test --all-targets
 
@@ -58,6 +59,10 @@ jobs:
           $dumpbin = Get-ChildItem -Path "$vsPath\VC\Tools\MSVC" -Filter "dumpbin.exe" -Recurse |
             Where-Object { $_.FullName -match 'Hostx64\\x64' } |
             Select-Object -First 1 -ExpandProperty FullName
+          if (-not $dumpbin) {
+            Write-Error "dumpbin.exe not found"
+            exit 1
+          }
           $exports = & $dumpbin /EXPORTS target\release\howa.dll | Out-String
           $required = @(
             'DllMain',

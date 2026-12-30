@@ -54,17 +54,30 @@ pub fn current_timestamp() -> String {
 
 /// Computes overall runtime state and a concise `degraded_reason` from module statuses.
 pub fn compute_runtime_state(modules: &BTreeMap<String, String>) -> (RuntimeState, Option<String>) {
+    if modules.is_empty() {
+        return (
+            RuntimeState::Degraded,
+            Some("no_modules_installed".to_string()),
+        );
+    }
+
     let mut degraded_parts = Vec::new();
+    let mut all_disabled = true;
     for (id, status) in modules {
+        if status != "disabled" {
+            all_disabled = false;
+        }
         if status != "active" && status != "disabled" {
             degraded_parts.push(format!("{id}={status}"));
         }
     }
 
-    if degraded_parts.is_empty() {
-        (RuntimeState::Active, None)
-    } else {
+    if !degraded_parts.is_empty() {
         (RuntimeState::Degraded, Some(degraded_parts.join(", ")))
+    } else if all_disabled {
+        (RuntimeState::Disabled, None)
+    } else {
+        (RuntimeState::Active, None)
     }
 }
 

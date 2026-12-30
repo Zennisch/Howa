@@ -22,7 +22,24 @@ fn temp_dir(name: &str) -> PathBuf {
 }
 
 #[test]
-fn compute_runtime_state_detects_active_and_degraded_modules() {
+fn compute_runtime_state_detects_active_disabled_and_degraded_modules() {
+    let empty = BTreeMap::new();
+    assert_eq!(
+        compute_runtime_state(&empty),
+        (
+            RuntimeState::Degraded,
+            Some("no_modules_installed".to_string())
+        )
+    );
+
+    let mut disabled = BTreeMap::new();
+    disabled.insert("trained_chara_cache".to_string(), "disabled".to_string());
+    disabled.insert("team_trials".to_string(), "disabled".to_string());
+    assert_eq!(
+        compute_runtime_state(&disabled),
+        (RuntimeState::Disabled, None)
+    );
+
     let mut modules = BTreeMap::new();
     modules.insert("trained_chara_cache".to_string(), "active".to_string());
     modules.insert("team_trials".to_string(), "active".to_string());
@@ -129,5 +146,50 @@ fn pipeline_updates_status_snapshot_after_team_trials_capture() {
     assert_eq!(parsed["captures_count"], 1);
     assert!(parsed["last_capture_at"].is_string());
 
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn pipeline_does_not_create_status_file_when_diagnostics_disabled() {
+    let root = temp_dir("diag_disabled");
+    let out_dir = root.join("captures");
+    let status_path = default_status_path(&root);
+
+    let mut pipeline = CapturePipeline::spawn(PipelineConfig {
+        output_dir: out_dir,
+        enrich_trained_chara: false,
+        status_path: None,
+    });
+
+    let mut modules = BTreeMap::new();
+    modules.insert("team_trials".to_string(), "active".to_string());
+
+    pipeline.try_send(CaptureEvent::UpdateStatus(Box::new(StatusSnapshot {
+        schema_version: STATUS_SCHEMA_VERSION,
+        howa_version: env!("CARGO_PKG_VERSION").to_string(),
+        state: RuntimeState::Active,
+        proxy_mode: true,
+        host_process: "UmamusumePrettyDerby.exe".to_string(),
+        updated_at: current_timestamp(),
+        symbol_tier: Some("DirectExport".to_string()),
+        resolved_symbols: 234,
+        coexistence: CoexistenceStatus::default(),
+        modules,
+        captures_count: 0,
+        last_capture_at: None,
+        degraded_reason: None,
+    })));
+
+    pipeline.try_send(CaptureEvent::TeamTrials {
+        captured_at: Local::now(),
+        payload: json!({
+            "race_start_params_array": [],
+            "race_result_array": []
+        }),
+    });
+
+    pipeline.shutdown_and_join();
+
+    assert!(!status_path.exists());
     let _ = fs::remove_dir_all(&root);
 }
