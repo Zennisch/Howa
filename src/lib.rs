@@ -2,6 +2,7 @@
 
 pub mod bootstrap;
 pub mod config;
+pub mod diagnostics;
 pub mod hook;
 pub mod il2cpp;
 pub mod logging;

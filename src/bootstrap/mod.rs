@@ -9,10 +9,14 @@ pub mod singleton;
 mod windows_lifecycle {
     use super::{host_guard, loader_watch, proxy_version, singleton};
     use crate::config::{self, ConfigLoadStatus};
+    use crate::diagnostics::{
+        self, CoexistenceStatus, RuntimeState, STATUS_SCHEMA_VERSION, StatusSnapshot,
+    };
     use crate::logging;
     use crate::modules::{init_runtime, install_default_modules};
     use crate::pipeline::worker::CapturePipeline;
-    use crate::pipeline::{resolve_output_dir, PipelineConfig};
+    use crate::pipeline::{CaptureEvent, PipelineConfig, resolve_output_dir};
+    use std::collections::BTreeMap;
     use std::ffi::c_void;
     use std::path::PathBuf;
     use std::sync::{Mutex, OnceLock};
@@ -65,11 +69,36 @@ mod windows_lifecycle {
             );
         }
 
+        let status_path = cfg_outcome
+            .config
+            .diagnostics
+            .then(|| diagnostics::default_status_path(&ctx.game_dir));
+
         if !cfg_outcome.config.enabled {
             logging::info(
                 "bootstrap",
                 "Howa is disabled in config.json; skipping IL2CPP init",
             );
+            if let Some(ref path) = status_path {
+                let _ = diagnostics::write_status_snapshot(
+                    path,
+                    &StatusSnapshot {
+                        schema_version: STATUS_SCHEMA_VERSION,
+                        howa_version: env!("CARGO_PKG_VERSION").to_string(),
+                        state: RuntimeState::Disabled,
+                        proxy_mode: ctx.is_version_proxy,
+                        host_process: ctx.host_exe.clone(),
+                        updated_at: diagnostics::current_timestamp(),
+                        symbol_tier: None,
+                        resolved_symbols: 0,
+                        coexistence: CoexistenceStatus::default(),
+                        modules: BTreeMap::new(),
+                        captures_count: 0,
+                        last_capture_at: None,
+                        degraded_reason: None,
+                    },
+                );
+            }
             return;
         }
 
@@ -78,31 +107,77 @@ mod windows_lifecycle {
                 "canary",
                 format!("Unexpected anti-cheat entry '{unexpected}' detected; hibernating safely"),
             );
+            if let Some(ref path) = status_path {
+                let _ = diagnostics::write_status_snapshot(
+                    path,
+                    &StatusSnapshot {
+                        schema_version: STATUS_SCHEMA_VERSION,
+                        howa_version: env!("CARGO_PKG_VERSION").to_string(),
+                        state: RuntimeState::Aborted,
+                        proxy_mode: ctx.is_version_proxy,
+                        host_process: ctx.host_exe.clone(),
+                        updated_at: diagnostics::current_timestamp(),
+                        symbol_tier: None,
+                        resolved_symbols: 0,
+                        coexistence: CoexistenceStatus::default(),
+                        modules: BTreeMap::new(),
+                        captures_count: 0,
+                        last_capture_at: None,
+                        degraded_reason: Some(format!("unexpected_anticheat:{unexpected}")),
+                    },
+                );
+            }
             return;
         }
 
-        let initial_mods = host_guard::detect_coexisting_mods(&ctx.game_dir);
-        if initial_mods.hachimi_present || initial_mods.horseact_present {
+        let mut mods = host_guard::detect_coexisting_mods(&ctx.game_dir);
+        if mods.hachimi_present || mods.horseact_present {
             logging::info(
                 "bootstrap",
                 "Hachimi / plugin environment detected; waiting 500ms settle delay",
             );
             std::thread::sleep(Duration::from_millis(500));
-            let settled_mods = host_guard::detect_coexisting_mods(&ctx.game_dir);
+            mods = host_guard::detect_coexisting_mods(&ctx.game_dir);
             logging::info(
                 "bootstrap",
                 format!(
                     "Post-settle coexistence status (hachimi={}, horseACT={})",
-                    settled_mods.hachimi_present, settled_mods.horseact_present
+                    mods.hachimi_present, mods.horseact_present
                 ),
             );
         }
 
-        let Some(api) = crate::il2cpp::initialize_and_verify(&ctx.game_dir) else {
+        let coexistence = CoexistenceStatus {
+            hachimi: mods.hachimi_present,
+            horse_act: mods.horseact_present,
+        };
+
+        let Some(il2cpp_init) = crate::il2cpp::initialize_and_verify(&ctx.game_dir) else {
+            if let Some(ref path) = status_path {
+                let _ = diagnostics::write_status_snapshot(
+                    path,
+                    &StatusSnapshot {
+                        schema_version: STATUS_SCHEMA_VERSION,
+                        howa_version: env!("CARGO_PKG_VERSION").to_string(),
+                        state: RuntimeState::Aborted,
+                        proxy_mode: ctx.is_version_proxy,
+                        host_process: ctx.host_exe.clone(),
+                        updated_at: diagnostics::current_timestamp(),
+                        symbol_tier: None,
+                        resolved_symbols: 0,
+                        coexistence,
+                        modules: BTreeMap::new(),
+                        captures_count: 0,
+                        last_capture_at: None,
+                        degraded_reason: Some("il2cpp_init_failed".to_string()),
+                    },
+                );
+            }
             return;
         };
 
-        let output_dir = resolve_output_dir(cfg_outcome.config.output_dir.as_deref(), &ctx.game_dir);
+        let output_dir =
+            resolve_output_dir(cfg_outcome.config.output_dir.as_deref(), &ctx.game_dir);
         logging::info(
             "pipeline",
             format!("Output directory: {}", output_dir.display()),
@@ -111,12 +186,40 @@ mod windows_lifecycle {
         let pipeline = CapturePipeline::spawn(PipelineConfig {
             output_dir,
             enrich_trained_chara: cfg_outcome.config.modules.enrich_trained_chara,
+            status_path,
         });
         let tx = pipeline.sender();
-        let _ = PIPELINE.set(Mutex::new(Some(pipeline)));
 
-        init_runtime(api, cfg_outcome.config.field_blacklist.clone(), tx);
-        install_default_modules(&api, &cfg_outcome.config);
+        init_runtime(
+            il2cpp_init.api,
+            cfg_outcome.config.field_blacklist.clone(),
+            tx,
+        );
+        let module_statuses = install_default_modules(&il2cpp_init.api, &cfg_outcome.config);
+
+        let module_map: BTreeMap<String, String> = module_statuses
+            .into_iter()
+            .map(|(k, v)| (k, v.as_lower_str().to_string()))
+            .collect();
+        let (state, degraded_reason) = diagnostics::compute_runtime_state(&module_map);
+
+        pipeline.try_send(CaptureEvent::UpdateStatus(Box::new(StatusSnapshot {
+            schema_version: STATUS_SCHEMA_VERSION,
+            howa_version: env!("CARGO_PKG_VERSION").to_string(),
+            state,
+            proxy_mode: ctx.is_version_proxy,
+            host_process: ctx.host_exe.clone(),
+            updated_at: diagnostics::current_timestamp(),
+            symbol_tier: Some(il2cpp_init.tier_name.to_string()),
+            resolved_symbols: il2cpp_init.resolved_symbols,
+            coexistence,
+            modules: module_map,
+            captures_count: 0,
+            last_capture_at: None,
+            degraded_reason,
+        })));
+
+        let _ = PIPELINE.set(Mutex::new(Some(pipeline)));
     }
 
     /// Minimal Loader-Lock-safe `DLL_PROCESS_ATTACH` handler.

@@ -1,7 +1,7 @@
 use howa::pipeline::transform::{
-    enrich_team_trials_json, normalize_trained_chara_value, SeenTrainedCharaFilter,
+    SeenTrainedCharaFilter, enrich_team_trials_json, normalize_trained_chara_value,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 #[test]
@@ -38,8 +38,14 @@ fn normalizes_trained_chara_keys_to_legacy_schema() {
 #[test]
 fn enriches_by_viewer_and_id_or_unique_fallback() {
     let mut cache: HashMap<(i64, i32), Value> = HashMap::new();
-    cache.insert((111, 10), json!({ "id": 10, "supportCardArray": [{ "supportCardId": 30001 }] }));
-    cache.insert((222, 20), json!({ "id": 20, "supportCardArray": [{ "supportCardId": 30002 }] }));
+    cache.insert(
+        (111, 10),
+        json!({ "id": 10, "supportCardArray": [{ "supportCardId": 30001 }] }),
+    );
+    cache.insert(
+        (222, 20),
+        json!({ "id": 20, "supportCardArray": [{ "supportCardId": 30002 }] }),
+    );
     // Ambiguous ID 30 across two viewers
     cache.insert((111, 30), json!({ "id": 30 }));
     cache.insert((222, 30), json!({ "id": 30 }));

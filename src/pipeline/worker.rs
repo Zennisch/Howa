@@ -4,6 +4,9 @@ use super::transform::{
     redact_pii_fields,
 };
 use super::{CaptureEvent, PipelineConfig};
+use crate::diagnostics::{
+    StatusSnapshot, current_timestamp, format_timestamp, write_status_snapshot,
+};
 use crate::logging;
 use crossbeam_channel::{Receiver, Sender, TrySendError};
 use serde_json::Value;
@@ -53,9 +56,23 @@ impl CapturePipeline {
 
 fn run_worker(rx: Receiver<CaptureEvent>, config: PipelineConfig) {
     let mut trained_chara_cache: HashMap<(i64, i32), Value> = HashMap::new();
+    let mut status_snapshot: Option<StatusSnapshot> = None;
 
     while let Ok(event) = rx.recv() {
         match event {
+            CaptureEvent::UpdateStatus(snapshot) => {
+                let mut next = *snapshot;
+                if let Some(prev) = status_snapshot.as_ref() {
+                    next.captures_count = prev.captures_count;
+                    next.last_capture_at = prev.last_capture_at.clone();
+                }
+                if let Some(ref status_path) = config.status_path
+                    && let Err(e) = write_status_snapshot(status_path, &next)
+                {
+                    logging::warn("diagnostics", format!("Failed to write status.json: {e}"));
+                }
+                status_snapshot = Some(next);
+            }
             CaptureEvent::TrainedCharaBatch {
                 source,
                 entries,
@@ -85,7 +102,9 @@ fn run_worker(rx: Receiver<CaptureEvent>, config: PipelineConfig) {
                         enrich_team_trials_json(&mut payload, &trained_chara_cache);
                     logging::info(
                         "team_trials",
-                        format!("Trained-character enrichment matched {matched}/{candidates} horse records"),
+                        format!(
+                            "Trained-character enrichment matched {matched}/{candidates} horse records"
+                        ),
                     );
                 }
 
@@ -110,6 +129,19 @@ fn run_worker(rx: Receiver<CaptureEvent>, config: PipelineConfig) {
                             "team_trials",
                             format!("Saved Team Trials result to {}", target_path.display()),
                         );
+                        if let Some(ref mut snap) = status_snapshot {
+                            snap.captures_count += 1;
+                            snap.last_capture_at = Some(format_timestamp(captured_at));
+                            snap.updated_at = current_timestamp();
+                            if let Some(ref status_path) = config.status_path
+                                && let Err(e) = write_status_snapshot(status_path, snap)
+                            {
+                                logging::warn(
+                                    "diagnostics",
+                                    format!("Failed to update status.json: {e}"),
+                                );
+                            }
+                        }
                     }
                     Err(e) => {
                         logging::error(

@@ -5,11 +5,18 @@ pub mod symbol_resolver;
 pub mod symbols_list;
 
 #[cfg(windows)]
-pub fn initialize_and_verify(game_dir: &std::path::Path) -> Option<api::Il2CppApi> {
+pub struct InitializedIl2Cpp {
+    pub api: api::Il2CppApi,
+    pub tier_name: &'static str,
+    pub resolved_symbols: usize,
+}
+
+#[cfg(windows)]
+pub fn initialize_and_verify(game_dir: &std::path::Path) -> Option<InitializedIl2Cpp> {
     use crate::logging;
     use std::time::Duration;
-    use windows::core::w;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::core::w;
 
     const MAX_ATTEMPTS: usize = 20;
     const RETRY_DELAY: Duration = Duration::from_millis(100);
@@ -30,13 +37,11 @@ pub fn initialize_and_verify(game_dir: &std::path::Path) -> Option<api::Il2CppAp
         }
     };
 
+    let tier_name = resolved.tier().as_str();
+    let resolved_symbols = symbols_list::SYMBOL_LIST.len();
     logging::info(
         "il2cpp",
-        format!(
-            "Resolved {} IL2CPP symbols via tier {}",
-            symbols_list::SYMBOL_LIST.len(),
-            resolved.tier().as_str()
-        ),
+        format!("Resolved {resolved_symbols} IL2CPP symbols via tier {tier_name}"),
     );
 
     let api = match api::Il2CppApi::from_module(handle, &resolved) {
@@ -73,7 +78,11 @@ pub fn initialize_and_verify(game_dir: &std::path::Path) -> Option<api::Il2CppAp
                         ),
                     );
                     drop(attachment);
-                    return Some(api);
+                    return Some(InitializedIl2Cpp {
+                        api,
+                        tier_name,
+                        resolved_symbols,
+                    });
                 }
                 last_error = None;
             }

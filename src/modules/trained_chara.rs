@@ -1,4 +1,4 @@
-use super::{runtime, CaptureModule, ModuleStatus};
+use super::{CaptureModule, ModuleStatus, runtime};
 use crate::config::HowaConfig;
 use crate::hook::engine::{install_hook, safe_capture_guard};
 use crate::il2cpp::api::{Il2CppApi, Il2CppImage, Il2CppMethod, Il2CppObject};
@@ -7,8 +7,8 @@ use crate::il2cpp::metadata::{
 };
 use crate::il2cpp::reader::read_trained_chara_batch;
 use crate::logging;
-use crate::pipeline::transform::SeenTrainedCharaFilter;
 use crate::pipeline::CaptureEvent;
+use crate::pipeline::transform::SeenTrainedCharaFilter;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -66,7 +66,10 @@ impl CaptureModule for TrainedCharaCacheModule {
                     Err(e) => {
                         logging::warn(
                             "trained_chara",
-                            format!("Failed hooking {}.{}: {e}", cand.class_name, cand.method_name),
+                            format!(
+                                "Failed hooking {}.{}: {e}",
+                                cand.class_name, cand.method_name
+                            ),
                         );
                     }
                 }
@@ -80,8 +83,7 @@ impl CaptureModule for TrainedCharaCacheModule {
 
         // 2. Hook Gallop.RaceUtil.SetTrainedCharaData(TrainedChara[])
         let race_util = unsafe { find_class(api, image, c"Gallop", c"RaceUtil") };
-        let set_method =
-            unsafe { find_method_by_name(api, race_util, c"SetTrainedCharaData", 1) };
+        let set_method = unsafe { find_method_by_name(api, race_util, c"SetTrainedCharaData", 1) };
         if let Some(addr) = unsafe { method_address(set_method) } {
             let is_static = unsafe { method_is_static(api, set_method) };
             let detour = if is_static {
@@ -158,10 +160,7 @@ unsafe extern "C" fn update_all_instance_hook(
     capture_trained_chara_array("WorkTrainedCharaData.UpdateAll", arr, true);
 }
 
-unsafe extern "C" fn update_all_static_hook(
-    arr: *mut Il2CppObject,
-    method: *const Il2CppMethod,
-) {
+unsafe extern "C" fn update_all_static_hook(arr: *mut Il2CppObject, method: *const Il2CppMethod) {
     let orig = ORIG_UPDATE_ALL.load(Ordering::Acquire);
     if orig != 0 {
         let orig_fn: StaticArrayFn = unsafe { std::mem::transmute(orig) };

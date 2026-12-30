@@ -1,11 +1,9 @@
-use super::api::{
-    Il2CppApi, Il2CppArray, Il2CppClass, Il2CppField, Il2CppObject, Il2CppType,
-};
-use crate::pipeline::transform::SeenTrainedCharaFilter;
+use super::api::{Il2CppApi, Il2CppArray, Il2CppClass, Il2CppField, Il2CppObject, Il2CppType};
 use crate::pipeline::RawTrainedChara;
+use crate::pipeline::transform::SeenTrainedCharaFilter;
 use serde_json::{Map, Number, Value};
 use std::collections::{HashMap, HashSet};
-use std::ffi::{c_void, CStr};
+use std::ffi::{CStr, c_void};
 use std::sync::{Mutex, OnceLock};
 use std::{ptr, slice};
 
@@ -99,9 +97,8 @@ pub unsafe fn read_trained_chara_batch(
             continue;
         }
 
-        let value = unsafe {
-            convert_object_to_value(api, item, blacklist, &["succession_history_array"])
-        };
+        let value =
+            unsafe { convert_object_to_value(api, item, blacklist, &["succession_history_array"]) };
 
         if let Some(filter_lock) = seen_filter
             && let Ok(mut guard) = filter_lock.lock()
@@ -278,8 +275,7 @@ unsafe fn resolve_enum_to_string(
                     break;
                 }
                 let flags = unsafe { (api.field_get_flags)(field) };
-                if (flags & FIELD_ATTRIBUTE_STATIC) != 0 && (flags & FIELD_ATTRIBUTE_LITERAL) != 0
-                {
+                if (flags & FIELD_ATTRIBUTE_STATIC) != 0 && (flags & FIELD_ATTRIBUTE_LITERAL) != 0 {
                     let mut static_val: i32 = 0;
                     unsafe {
                         (api.field_static_get_value)(
@@ -464,7 +460,12 @@ unsafe fn convert_object_inner(
         if class_name == "Int32[]" || class_name == "System.Int32[]" {
             let items = unsafe { slice::from_raw_parts(data_start as *const i32, len as usize) };
             ctx.visited.remove(&obj_addr);
-            return Value::Array(items.iter().map(|v| Value::Number(Number::from(*v))).collect());
+            return Value::Array(
+                items
+                    .iter()
+                    .map(|v| Value::Number(Number::from(*v)))
+                    .collect(),
+            );
         }
         if class_name == "Single[]" || class_name == "System.Single[]" {
             let items = unsafe { slice::from_raw_parts(data_start as *const f32, len as usize) };
@@ -483,7 +484,12 @@ unsafe fn convert_object_inner(
         if class_name == "Byte[]" || class_name == "System.Byte[]" {
             let items = unsafe { slice::from_raw_parts(data_start, len as usize) };
             ctx.visited.remove(&obj_addr);
-            return Value::Array(items.iter().map(|v| Value::Number(Number::from(*v))).collect());
+            return Value::Array(
+                items
+                    .iter()
+                    .map(|v| Value::Number(Number::from(*v)))
+                    .collect(),
+            );
         }
         if class_name == "Boolean[]" || class_name == "System.Boolean[]" {
             let items = unsafe { slice::from_raw_parts(data_start as *const bool, len as usize) };
@@ -526,7 +532,9 @@ unsafe fn convert_object_inner(
                                     convert_struct_inner(api, elem_ptr, elem_class, depth + 1, ctx)
                                 })
                         } else {
-                            unsafe { convert_struct_inner(api, elem_ptr, elem_class, depth + 1, ctx) }
+                            unsafe {
+                                convert_struct_inner(api, elem_ptr, elem_class, depth + 1, ctx)
+                            }
                         };
                         vec.push(val);
                     }
@@ -578,7 +586,8 @@ unsafe fn convert_object_inner(
             }
             let type_enum = unsafe { (api.type_get_type)(ftype) };
             let field_addr = unsafe { (obj as *const u8).add(offset) };
-            let val = unsafe { read_value_from_addr(api, field_addr, type_enum, ftype, depth, ctx) };
+            let val =
+                unsafe { read_value_from_addr(api, field_addr, type_enum, ftype, depth, ctx) };
             map.insert(name, val);
         }
 
