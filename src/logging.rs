@@ -58,18 +58,18 @@ impl Logger {
     }
 
     fn write_line_inner(&self, level: LogLevel, component: &str, message: &str) -> std::io::Result<()> {
-        if let Some(parent) = self.path.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent)?;
-            }
+        if let Some(parent) = self.path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
         }
 
-        if let Ok(meta) = fs::metadata(&self.path) {
-            if meta.len() >= self.max_bytes {
-                let backup = rotated_path(&self.path);
-                let _ = fs::remove_file(&backup);
-                let _ = fs::rename(&self.path, &backup);
-            }
+        if let Ok(meta) = fs::metadata(&self.path)
+            && meta.len() >= self.max_bytes
+        {
+            let backup = rotated_path(&self.path);
+            let _ = fs::remove_file(&backup);
+            let _ = fs::rename(&self.path, &backup);
         }
 
         let mut file: File = OpenOptions::new()
@@ -87,10 +87,10 @@ impl Logger {
     }
 
     pub fn flush_if_unlocked(&self) {
-        if let Ok(_guard) = self.lock.try_lock() {
-            if let Ok(file) = OpenOptions::new().append(true).open(&self.path) {
-                let _ = file.sync_data();
-            }
+        if let Ok(_guard) = self.lock.try_lock()
+            && let Ok(file) = OpenOptions::new().append(true).open(&self.path)
+        {
+            let _ = file.sync_data();
         }
     }
 }

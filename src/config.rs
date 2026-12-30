@@ -144,15 +144,15 @@ pub fn parse_and_validate(raw_json: &str) -> ConfigLoadOutcome {
         };
     }
 
-    if let Some(ref dir) = parsed.output_dir {
-        if dir.as_os_str().is_empty() || !dir.is_absolute() {
-            return ConfigLoadOutcome {
-                config: HowaConfig::default(),
-                status: ConfigLoadStatus::InvalidFallback(
-                    "output_dir must be null or an absolute path".to_string(),
-                ),
-            };
-        }
+    if let Some(ref dir) = parsed.output_dir
+        && (dir.as_os_str().is_empty() || !dir.is_absolute())
+    {
+        return ConfigLoadOutcome {
+            config: HowaConfig::default(),
+            status: ConfigLoadStatus::InvalidFallback(
+                "output_dir must be null or an absolute path".to_string(),
+            ),
+        };
     }
 
     ConfigLoadOutcome {

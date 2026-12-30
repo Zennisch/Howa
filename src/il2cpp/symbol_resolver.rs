@@ -67,10 +67,10 @@ impl ResolvedSymbols {
 /// Prefers `hachimi/UnityPlayer_orig.dll` if Hachimi was installed in UnityPlayer proxy mode.
 pub fn select_unity_player_path(game_dir: &Path) -> PathBuf {
     let orig = game_dir.join("hachimi").join("UnityPlayer_orig.dll");
-    if let Ok(meta) = std::fs::metadata(&orig) {
-        if meta.len() >= MIN_ORIG_UNITY_PLAYER_BYTES {
-            return orig;
-        }
+    if let Ok(meta) = std::fs::metadata(&orig)
+        && meta.len() >= MIN_ORIG_UNITY_PLAYER_BYTES
+    {
+        return orig;
     }
     game_dir.join("UnityPlayer.dll")
 }
@@ -86,10 +86,10 @@ pub fn extract_exports_from_pe(pe_bytes: &[u8]) -> Result<HashSet<String>, Strin
 
     let mut set = HashSet::new();
     for item in by.iter_names() {
-        if let (Ok(name), _) = item {
-            if let Ok(s) = name.to_str() {
-                set.insert(s.to_owned());
-            }
+        if let (Ok(name), _) = item
+            && let Ok(s) = name.to_str()
+        {
+            set.insert(s.to_owned());
         }
     }
     Ok(set)
