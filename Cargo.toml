@@ -26,6 +26,7 @@ widestring = "1.1"
 version = "0.62"
 features = [
     "Win32_Foundation",
+    "Win32_Security",
     "Win32_System_LibraryLoader",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
