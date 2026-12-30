@@ -162,13 +162,8 @@ mod windows_lifecycle {
     pub fn on_process_detach(reserved: *mut c_void) {
         if reserved.is_null() {
             loader_watch::unregister();
-            if let Some(lock) = PIPELINE.get()
-                && let Ok(mut guard) = lock.try_lock()
-                && let Some(mut pipeline) = guard.take()
-            {
-                pipeline.shutdown_and_join();
-            }
-        } else if let Some(lock) = PIPELINE.get()
+        }
+        if let Some(lock) = PIPELINE.get()
             && let Ok(guard) = lock.try_lock()
             && let Some(ref pipeline) = *guard
         {

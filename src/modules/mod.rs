@@ -69,6 +69,17 @@ pub trait CaptureModule {
 
 #[cfg(windows)]
 pub fn install_default_modules(api: &Il2CppApi, config: &HowaConfig) {
+    let _attachment = match api.attach_current_thread() {
+        Ok(att) => att,
+        Err(e) => {
+            logging::error(
+                "modules",
+                format!("Failed to attach thread before module installation: {e}"),
+            );
+            return;
+        }
+    };
+
     let Some(image) = (unsafe { crate::il2cpp::metadata::find_target_image(api) }) else {
         logging::error("modules", "Could not locate target assembly image; all modules skipped");
         return;
