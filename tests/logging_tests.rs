@@ -1,4 +1,4 @@
-use howa::logging::{rotated_path, LogLevel, Logger};
+use howa::logging::{LogLevel, Logger, rotated_path};
 use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};

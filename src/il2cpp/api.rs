@@ -1,5 +1,5 @@
 use super::symbol_resolver::ResolvedSymbols;
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::{CStr, c_char, c_void};
 use std::fmt;
 use std::ptr::NonNull;
 
@@ -172,9 +172,9 @@ impl Il2CppApi {
         game_assembly_handle: usize,
         symbols: &ResolvedSymbols,
     ) -> Result<Self, ApiError> {
-        use windows::core::PCSTR;
         use windows::Win32::Foundation::HMODULE;
         use windows::Win32::System::LibraryLoader::GetProcAddress;
+        use windows::core::PCSTR;
 
         let h_mod = HMODULE(game_assembly_handle as *mut _);
         Self::resolve_with(|canonical| {
@@ -209,7 +209,10 @@ impl Il2CppApi {
             class_get_name: sym!("il2cpp_class_get_name", ClassGetNameFn),
             class_get_namespace: sym!("il2cpp_class_get_namespace", ClassGetNamespaceFn),
             class_get_parent: sym!("il2cpp_class_get_parent", ClassGetParentFn),
-            class_get_declaring_type: sym!("il2cpp_class_get_declaring_type", ClassGetDeclaringTypeFn),
+            class_get_declaring_type: sym!(
+                "il2cpp_class_get_declaring_type",
+                ClassGetDeclaringTypeFn
+            ),
             class_get_methods: sym!("il2cpp_class_get_methods", ClassGetMethodsFn),
             class_get_method_from_name: sym!(
                 "il2cpp_class_get_method_from_name",

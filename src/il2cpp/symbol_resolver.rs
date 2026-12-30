@@ -198,9 +198,14 @@ pub fn extract_table_pattern_scan(
                 if next_stride < 0x20 {
                     continue;
                 }
-                if let Some(map) =
-                    try_collect_sequence(&pe, unity_bytes, game_exports, disp0_rva, first_stride, next_stride)
-                {
+                if let Some(map) = try_collect_sequence(
+                    &pe,
+                    unity_bytes,
+                    game_exports,
+                    disp0_rva,
+                    first_stride,
+                    next_stride,
+                ) {
                     return Ok(map);
                 }
             }
@@ -274,11 +279,14 @@ fn extract_exports_from_loaded_module(module_base: usize) -> Result<HashSet<Stri
 }
 
 #[cfg(windows)]
-pub fn resolve_for_game(game_dir: &Path, game_assembly_handle: usize) -> Result<ResolvedSymbols, String> {
+pub fn resolve_for_game(
+    game_dir: &Path,
+    game_assembly_handle: usize,
+) -> Result<ResolvedSymbols, String> {
     use pelite::FileMap;
-    use windows::core::PCSTR;
     use windows::Win32::Foundation::HMODULE;
     use windows::Win32::System::LibraryLoader::GetProcAddress;
+    use windows::core::PCSTR;
 
     let h_mod = HMODULE(game_assembly_handle as *mut _);
     if unsafe { GetProcAddress(h_mod, PCSTR(c"il2cpp_domain_get".as_ptr().cast())) }.is_some() {

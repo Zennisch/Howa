@@ -1,7 +1,7 @@
 use super::api::{
     Il2CppApi, Il2CppClass, Il2CppImage, Il2CppMethod, MAX_ASSEMBLIES, MAX_CLASSES_PER_IMAGE,
 };
-use std::ffi::{c_void, CStr};
+use std::ffi::{CStr, c_void};
 use std::ptr;
 
 const METHOD_ATTRIBUTE_STATIC: u32 = 0x0010;
@@ -28,7 +28,14 @@ pub unsafe fn find_target_image(api: &Il2CppApi) -> Option<*const Il2CppImage> {
         return None;
     }
 
-    let preferred = ["umamusume.dll", "umamusume", "Assembly-CSharp.dll", "Assembly-CSharp", "Gallop.dll", "Gallop"];
+    let preferred = [
+        "umamusume.dll",
+        "umamusume",
+        "Assembly-CSharp.dll",
+        "Assembly-CSharp",
+        "Gallop.dll",
+        "Gallop",
+    ];
     for target in preferred {
         for i in 0..count {
             let assembly = unsafe { *assemblies.add(i) };

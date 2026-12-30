@@ -26,9 +26,9 @@ pub fn try_acquire() -> bool {
 #[cfg(windows)]
 fn try_acquire_named_mutex() -> bool {
     use widestring::U16CString;
-    use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
     use windows::Win32::System::Threading::{CreateMutexW, GetCurrentProcessId};
+    use windows::core::PCWSTR;
 
     let pid = unsafe { GetCurrentProcessId() };
     let name = format!("Local\\Howa_Runtime_Active_{pid}");

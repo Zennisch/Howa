@@ -1,7 +1,7 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use windows::core::{w, PCSTR};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows::core::{PCSTR, w};
 
 const LDR_DLL_NOTIFICATION_REASON_LOADED: u32 = 1;
 
@@ -67,11 +67,16 @@ pub fn start(on_ready: fn()) -> Result<(), String> {
     let ntdll = unsafe { GetModuleHandleW(w!("ntdll.dll")) }
         .map_err(|e| format!("GetModuleHandleW(ntdll.dll) failed: {e}"))?;
 
-    let reg_addr = unsafe { GetProcAddress(ntdll, PCSTR(c"LdrRegisterDllNotification".as_ptr().cast())) }
-        .ok_or_else(|| "LdrRegisterDllNotification not found in ntdll.dll".to_string())?;
-    let unreg_addr =
-        unsafe { GetProcAddress(ntdll, PCSTR(c"LdrUnregisterDllNotification".as_ptr().cast())) }
-            .ok_or_else(|| "LdrUnregisterDllNotification not found in ntdll.dll".to_string())?;
+    let reg_addr =
+        unsafe { GetProcAddress(ntdll, PCSTR(c"LdrRegisterDllNotification".as_ptr().cast())) }
+            .ok_or_else(|| "LdrRegisterDllNotification not found in ntdll.dll".to_string())?;
+    let unreg_addr = unsafe {
+        GetProcAddress(
+            ntdll,
+            PCSTR(c"LdrUnregisterDllNotification".as_ptr().cast()),
+        )
+    }
+    .ok_or_else(|| "LdrUnregisterDllNotification not found in ntdll.dll".to_string())?;
 
     UNREGISTER_FN_ADDR.store(unreg_addr as usize, Ordering::Release);
 
@@ -87,7 +92,9 @@ pub fn start(on_ready: fn()) -> Result<(), String> {
     };
 
     if status < 0 {
-        return Err(format!("LdrRegisterDllNotification returned NTSTATUS {status:#x}"));
+        return Err(format!(
+            "LdrRegisterDllNotification returned NTSTATUS {status:#x}"
+        ));
     }
 
     COOKIE_ADDR.store(cookie as usize, Ordering::Release);

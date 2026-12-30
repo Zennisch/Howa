@@ -15,5 +15,6 @@ fn main() {
     println!("cargo:rerun-if-changed=assets/version_exports.def");
 
     let res = tauri_winres::WindowsResource::new();
-    res.compile().expect("failed to compile Windows version resource");
+    res.compile()
+        .expect("failed to compile Windows version resource");
 }
