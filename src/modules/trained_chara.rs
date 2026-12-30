@@ -7,11 +7,18 @@ use crate::il2cpp::metadata::{
 };
 use crate::il2cpp::reader::read_trained_chara_batch;
 use crate::logging;
+use crate::pipeline::transform::SeenTrainedCharaFilter;
 use crate::pipeline::CaptureEvent;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 static ORIG_UPDATE_ALL: AtomicUsize = AtomicUsize::new(0);
 static ORIG_SET_TRAINED_CHARA_DATA: AtomicUsize = AtomicUsize::new(0);
+static SEEN_UPDATE_ALL_IDS: OnceLock<Mutex<SeenTrainedCharaFilter>> = OnceLock::new();
+
+fn seen_update_all_filter() -> &'static Mutex<SeenTrainedCharaFilter> {
+    SEEN_UPDATE_ALL_IDS.get_or_init(|| Mutex::new(SeenTrainedCharaFilter::default()))
+}
 
 type InstanceArrayFn =
     unsafe extern "C" fn(*mut Il2CppObject, *mut Il2CppObject, *const Il2CppMethod);
@@ -113,7 +120,11 @@ impl CaptureModule for TrainedCharaCacheModule {
     }
 }
 
-fn capture_trained_chara_array(source: &'static str, arr: *mut Il2CppObject) {
+fn capture_trained_chara_array(
+    source: &'static str,
+    arr: *mut Il2CppObject,
+    use_seen_filter: bool,
+) {
     if arr.is_null() {
         return;
     }
@@ -122,11 +133,14 @@ fn capture_trained_chara_array(source: &'static str, arr: *mut Il2CppObject) {
         let Ok(_att) = rt.api.attach_current_thread() else {
             return;
         };
-        let entries = unsafe { read_trained_chara_batch(&rt.api, arr, &rt.field_blacklist) };
-        if !entries.is_empty() {
-            let _ = rt
-                .tx
-                .try_send(CaptureEvent::TrainedCharaBatch { source, entries });
+        let filter = use_seen_filter.then(seen_update_all_filter);
+        let batch = unsafe { read_trained_chara_batch(&rt.api, arr, &rt.field_blacklist, filter) };
+        if !batch.entries.is_empty() || batch.skipped > 0 {
+            let _ = rt.tx.try_send(CaptureEvent::TrainedCharaBatch {
+                source,
+                entries: batch.entries,
+                skipped: batch.skipped,
+            });
         }
     });
 }
@@ -141,7 +155,7 @@ unsafe extern "C" fn update_all_instance_hook(
         let orig_fn: InstanceArrayFn = unsafe { std::mem::transmute(orig) };
         unsafe { orig_fn(this, arr, method) };
     }
-    capture_trained_chara_array("WorkTrainedCharaData.UpdateAll", arr);
+    capture_trained_chara_array("WorkTrainedCharaData.UpdateAll", arr, true);
 }
 
 unsafe extern "C" fn update_all_static_hook(
@@ -153,7 +167,7 @@ unsafe extern "C" fn update_all_static_hook(
         let orig_fn: StaticArrayFn = unsafe { std::mem::transmute(orig) };
         unsafe { orig_fn(arr, method) };
     }
-    capture_trained_chara_array("WorkTrainedCharaData.UpdateAll", arr);
+    capture_trained_chara_array("WorkTrainedCharaData.UpdateAll", arr, true);
 }
 
 unsafe extern "C" fn set_trained_chara_static_hook(
@@ -165,7 +179,7 @@ unsafe extern "C" fn set_trained_chara_static_hook(
         let orig_fn: StaticArrayFn = unsafe { std::mem::transmute(orig) };
         unsafe { orig_fn(arr, method) };
     }
-    capture_trained_chara_array("RaceUtil.SetTrainedCharaData", arr);
+    capture_trained_chara_array("RaceUtil.SetTrainedCharaData", arr, false);
 }
 
 unsafe extern "C" fn set_trained_chara_instance_hook(
@@ -178,5 +192,5 @@ unsafe extern "C" fn set_trained_chara_instance_hook(
         let orig_fn: InstanceArrayFn = unsafe { std::mem::transmute(orig) };
         unsafe { orig_fn(this, arr, method) };
     }
-    capture_trained_chara_array("RaceUtil.SetTrainedCharaData", arr);
+    capture_trained_chara_array("RaceUtil.SetTrainedCharaData", arr, false);
 }

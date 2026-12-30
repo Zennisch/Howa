@@ -1,4 +1,6 @@
-use howa::pipeline::transform::{enrich_team_trials_json, normalize_trained_chara_value};
+use howa::pipeline::transform::{
+    enrich_team_trials_json, normalize_trained_chara_value, SeenTrainedCharaFilter,
+};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -63,4 +65,25 @@ fn enriches_by_viewer_and_id_or_unique_fallback() {
     assert_eq!(horses[0]["trained_chara_data"]["id"], 10);
     assert_eq!(horses[1]["trained_chara_data"]["id"], 20);
     assert!(horses[2].get("trained_chara_data").is_none());
+}
+
+#[test]
+fn seen_filter_skips_only_previously_seen_positive_ids() {
+    let mut filter = SeenTrainedCharaFilter::default();
+
+    assert!(!filter.should_skip(111, 10));
+    filter.mark_seen(111, 10);
+
+    // Same viewer + positive ID is skipped on subsequent calls.
+    assert!(filter.should_skip(111, 10));
+    // New veteran ID or different viewer is not skipped.
+    assert!(!filter.should_skip(111, 11));
+    assert!(!filter.should_skip(222, 10));
+
+    // Non-positive IDs are never marked or skipped.
+    filter.mark_seen(111, 0);
+    filter.mark_seen(111, -1);
+    assert!(!filter.should_skip(111, 0));
+    assert!(!filter.should_skip(111, -1));
+    assert_eq!(filter.len(), 1);
 }

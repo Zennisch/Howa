@@ -1,6 +1,7 @@
 use super::api::{
     Il2CppApi, Il2CppArray, Il2CppClass, Il2CppField, Il2CppObject, Il2CppType,
 };
+use crate::pipeline::transform::SeenTrainedCharaFilter;
 use crate::pipeline::RawTrainedChara;
 use serde_json::{Map, Number, Value};
 use std::collections::{HashMap, HashSet};
@@ -53,6 +54,11 @@ pub unsafe fn convert_object_to_value(
     unsafe { convert_object_inner(api, obj, 0, &mut ctx) }
 }
 
+pub struct BatchReadResult {
+    pub entries: Vec<RawTrainedChara>,
+    pub skipped: usize,
+}
+
 /// # Safety
 ///
 /// `api` and `array_obj` must be valid pointers for a live `TrainedChara[]` array on an attached thread.
@@ -60,14 +66,19 @@ pub unsafe fn read_trained_chara_batch(
     api: &Il2CppApi,
     array_obj: *mut Il2CppObject,
     blacklist: &[String],
-) -> Vec<RawTrainedChara> {
+    seen_filter: Option<&Mutex<SeenTrainedCharaFilter>>,
+) -> BatchReadResult {
     if array_obj.is_null() {
-        return Vec::new();
+        return BatchReadResult {
+            entries: Vec::new(),
+            skipped: 0,
+        };
     }
 
     let len = unsafe { (api.array_length)(array_obj as *mut Il2CppArray) }.min(MAX_ARRAY_LENGTH);
     let data_start = unsafe { (array_obj as *const u8).add(0x20) as *const *mut Il2CppObject };
     let mut entries = Vec::with_capacity(len as usize);
+    let mut skipped = 0usize;
 
     for idx in 0..len as usize {
         let item = unsafe { *data_start.add(idx) };
@@ -79,9 +90,25 @@ pub unsafe fn read_trained_chara_batch(
             continue;
         };
         let viewer_id = unsafe { read_i64_field(api, item, "viewer_id") }.unwrap_or(0);
+
+        if let Some(filter_lock) = seen_filter
+            && let Ok(guard) = filter_lock.lock()
+            && guard.should_skip(viewer_id, trained_chara_id)
+        {
+            skipped += 1;
+            continue;
+        }
+
         let value = unsafe {
             convert_object_to_value(api, item, blacklist, &["succession_history_array"])
         };
+
+        if let Some(filter_lock) = seen_filter
+            && let Ok(mut guard) = filter_lock.lock()
+        {
+            guard.mark_seen(viewer_id, trained_chara_id);
+        }
+
         entries.push(RawTrainedChara {
             viewer_id,
             trained_chara_id,
@@ -89,7 +116,7 @@ pub unsafe fn read_trained_chara_batch(
         });
     }
 
-    entries
+    BatchReadResult { entries, skipped }
 }
 
 unsafe fn find_instance_field(

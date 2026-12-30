@@ -56,7 +56,11 @@ fn run_worker(rx: Receiver<CaptureEvent>, config: PipelineConfig) {
 
     while let Ok(event) = rx.recv() {
         match event {
-            CaptureEvent::TrainedCharaBatch { source, entries } => {
+            CaptureEvent::TrainedCharaBatch {
+                source,
+                entries,
+                skipped,
+            } => {
                 let mut upserted = 0usize;
                 for mut entry in entries {
                     normalize_trained_chara_value(&mut entry.value);
@@ -67,7 +71,7 @@ fn run_worker(rx: Receiver<CaptureEvent>, config: PipelineConfig) {
                 logging::info(
                     "cache",
                     format!(
-                        "Updated {upserted} trained chara entry(s) from {source}; cache size={}",
+                        "Updated {upserted} trained chara entry(s) (skipped {skipped} unchanged) from {source}; cache size={}",
                         trained_chara_cache.len()
                     ),
                 );

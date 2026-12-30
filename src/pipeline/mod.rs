@@ -18,6 +18,7 @@ pub enum CaptureEvent {
     TrainedCharaBatch {
         source: &'static str,
         entries: Vec<RawTrainedChara>,
+        skipped: usize,
     },
     TeamTrials {
         captured_at: DateTime<Local>,

@@ -26,6 +26,7 @@ fn worker_processes_cache_before_team_trials_in_fifo_order() {
 
     pipeline.try_send(CaptureEvent::TrainedCharaBatch {
         source: "WorkTrainedCharaData.UpdateAll",
+        skipped: 0,
         entries: vec![RawTrainedChara {
             viewer_id: 777888,
             trained_chara_id: 501,
