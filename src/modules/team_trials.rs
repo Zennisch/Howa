@@ -30,8 +30,7 @@ impl CaptureModule for TeamTrialsModule {
         let candidates = unsafe { find_methods_by_param_type(api, image, "CommonResponse") };
         let best = candidates
             .iter()
-            .find(|c| c.class_name.contains("TeamStadiumResult") && c.method_name == ".ctor")
-            .or_else(|| candidates.first());
+            .find(|c| c.class_name.contains("TeamStadiumResult") && c.method_name == ".ctor");
 
         let Some(cand) = best else {
             logging::warn(

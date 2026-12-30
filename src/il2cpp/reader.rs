@@ -79,7 +79,9 @@ pub unsafe fn read_trained_chara_batch(
             continue;
         };
         let viewer_id = unsafe { read_i64_field(api, item, "viewer_id") }.unwrap_or(0);
-        let value = unsafe { convert_object_to_value(api, item, blacklist, &[]) };
+        let value = unsafe {
+            convert_object_to_value(api, item, blacklist, &["succession_history_array"])
+        };
         entries.push(RawTrainedChara {
             viewer_id,
             trained_chara_id,
@@ -288,8 +290,15 @@ unsafe fn read_value_from_addr(
 ) -> Value {
     match type_enum {
         0x2 => Value::Bool(unsafe { *(addr as *const bool) }),
-        0x3..=0x9 => Value::Number(Number::from(unsafe { *(addr as *const i32) })),
-        0xA | 0xB => Value::Number(Number::from(unsafe { *(addr as *const i64) })),
+        0x3 => Value::Number(Number::from(unsafe { *(addr as *const u16) })),
+        0x4 => Value::Number(Number::from(unsafe { *(addr as *const i8) })),
+        0x5 => Value::Number(Number::from(unsafe { *addr })),
+        0x6 => Value::Number(Number::from(unsafe { *(addr as *const i16) })),
+        0x7 => Value::Number(Number::from(unsafe { *(addr as *const u16) })),
+        0x8 => Value::Number(Number::from(unsafe { *(addr as *const i32) })),
+        0x9 => Value::Number(Number::from(unsafe { *(addr as *const u32) })),
+        0xA => Value::Number(Number::from(unsafe { *(addr as *const i64) })),
+        0xB => Value::Number(Number::from(unsafe { *(addr as *const u64) })),
         0xC => Number::from_f64(unsafe { *(addr as *const f32) } as f64)
             .map(Value::Number)
             .unwrap_or(Value::Null),

@@ -33,12 +33,9 @@ impl CaptureModule for TrainedCharaCacheModule {
 
         // 1. Hook WorkTrainedCharaData.UpdateAll(TrainedChara[])
         let candidates = unsafe { find_methods_by_param_type(api, image, "TrainedChara[]") };
-        let update_all = candidates
-            .iter()
-            .find(|c| {
-                c.class_name.contains("WorkTrainedCharaData") && c.method_name.contains("UpdateAll")
-            })
-            .or_else(|| candidates.first());
+        let update_all = candidates.iter().find(|c| {
+            c.class_name.contains("WorkTrainedCharaData") && c.method_name.contains("UpdateAll")
+        });
 
         if let Some(cand) = update_all {
             if let Some(addr) = unsafe { method_address(cand.method) } {
@@ -163,12 +160,12 @@ unsafe extern "C" fn set_trained_chara_static_hook(
     arr: *mut Il2CppObject,
     method: *const Il2CppMethod,
 ) {
-    capture_trained_chara_array("RaceUtil.SetTrainedCharaData", arr);
     let orig = ORIG_SET_TRAINED_CHARA_DATA.load(Ordering::Acquire);
     if orig != 0 {
         let orig_fn: StaticArrayFn = unsafe { std::mem::transmute(orig) };
         unsafe { orig_fn(arr, method) };
     }
+    capture_trained_chara_array("RaceUtil.SetTrainedCharaData", arr);
 }
 
 unsafe extern "C" fn set_trained_chara_instance_hook(
@@ -176,10 +173,10 @@ unsafe extern "C" fn set_trained_chara_instance_hook(
     arr: *mut Il2CppObject,
     method: *const Il2CppMethod,
 ) {
-    capture_trained_chara_array("RaceUtil.SetTrainedCharaData", arr);
     let orig = ORIG_SET_TRAINED_CHARA_DATA.load(Ordering::Acquire);
     if orig != 0 {
         let orig_fn: InstanceArrayFn = unsafe { std::mem::transmute(orig) };
         unsafe { orig_fn(this, arr, method) };
     }
+    capture_trained_chara_array("RaceUtil.SetTrainedCharaData", arr);
 }
